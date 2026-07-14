@@ -92,8 +92,10 @@ builder:
   # ---- DashScope model (used when no Model Spring bean is present) ----
   # Set DASHSCOPE_API_KEY env var or override api-key below.
   dashscope:
+    # NOTE: key 写死在此处仅为本地调试方便。切勿提交到 git(已加入 .gitignore 风险)。
+    # 生产环境务必改回 ${DASHSCOPE_API_KEY:} 走环境变量注入。
     api-key: ${DASHSCOPE_API_KEY:}
-    model-name: ${BUILDER_MODEL_NAME:${CLAW_MODEL_NAME:qwen-max}}
+    model-name: ${BUILDER_MODEL_NAME:${CLAW_MODEL_NAME:qwen3.7-plus}}
     stream: true
 
   # ---- Agent defaults (used when auto-generating agentscope.json) ----
@@ -102,6 +104,47 @@ builder:
     sys-prompt: >
       You are a helpful assistant built with AgentScope Builder.
       Answer in Chinese when the user speaks Chinese, otherwise answer in English.
+
+  # ---- OpenIM channel ----
+  # Receives OpenIM webhooks, persists to Redis Stream, dispatches through the gateway,
+  # and replies via OpenIM admin send_msg API.
+  channel:
+    openim:
+      enabled: true
+      # OpenIM chat API (api port 10002)
+      api-url: http://localhost:10002
+      # MUST match open-im-server config-compose/share.yml -> secret
+      secret: openIM123
+      # MUST be in config-compose/share.yml -> imAdminUser.userIDs
+      admin-user-id: imAdmin
+      # Default sender nickname for reply messages when the bot's own nickname is unknown
+      # (e.g. normal bots whose nickname isn't in the bot_llm_config table). Super bots use
+      # their nickname from the user table; this is only a fallback.
+      default-bot-nickname: AgentScope助手
+      http-timeout-seconds: 30
+
+      # ---- Admin-API (super-bot tools: user/role/org/llm-config management) ----
+      # Leave url blank to disable tools (super bots run as plain chat agents).
+      admin-api:
+        url: http://localhost:18081
+        # Admin-API auth token (sent as 'token' header). Get from openim-admin config.auth.adminToken
+        token: openim-admin-secret-please-change
+      redis:
+        # OpenIM's bundled Redis (mapped to host port 16379, password from config-compose/redis.yml)
+        address: redis://:openIM123@127.0.0.1:16379
+        stream-key: agentscope:channel:openim:inbox
+        consumer-group: openim-channel
+        lock-ttl-seconds: 30
+        done-ttl-hours: 24
+        stale-after-minutes: 5
+
+      # ---- MongoDB (bot directory: user table level=2 + bot_llm_config) ----
+      mongo:
+        # OpenIM's bundled MongoDB (mapped to host port 37017)
+        uri: mongodb://openIM:openIM123@127.0.0.1:37017/openim_v3?authSource=openim_v3
+        database: openim_v3
+        # Bot directory refresh interval (minutes)
+        bot-refresh-interval-minutes: 5
 
 management:
   endpoints:

@@ -182,7 +182,9 @@ public class BuilderConfig {
             Optional<Model> modelOpt,
             ToolEventBus toolEventBus,
             BaseStore baseStore,
-            Optional<AgentStateStore> sessionOpt)
+            Optional<AgentStateStore> sessionOpt,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+                    io.agentscope.extensions.channel.openim.AdminApiClient adminApiClient)
             throws IOException {
         Path cwd = resolveCwd();
         ensureAgentscopeConfig();
@@ -234,6 +236,24 @@ public class BuilderConfig {
                                         .isolationScope(IsolationScope.USER)
                                         .addSharedPrefix("activity/"));
                     }
+                    // Register admin-api tools (user/role/org/llm-config management) for super
+                    // bots.
+                    // All 19 tools are mounted on the shared agent; the role-specific SystemMessage
+                    // (injected per-turn by OpenImChannel) guides the LLM to use the right subset.
+                    if (adminApiClient != null) {
+                        io.agentscope.core.tool.Toolkit tk = new io.agentscope.core.tool.Toolkit();
+                        for (io.agentscope.extensions.channel.openim.GenericHttpTool tool :
+                                io.agentscope.extensions.channel.openim.AdminToolCatalog
+                                        .allAdminTools(adminApiClient)) {
+                            tk.registerAgentTool(tool);
+                        }
+                        b.toolkit(tk);
+                        log.info(
+                                "registered {} admin-api tools on harness agent",
+                                io.agentscope.extensions.channel.openim.AdminToolCatalog
+                                        .allAdminTools(adminApiClient)
+                                        .size());
+                    }
                 });
 
         BuilderBootstrap bootstrap = builder.build();
@@ -279,6 +299,32 @@ public class BuilderConfig {
                                 () ->
                                         new IllegalStateException(
                                                 "ChatUiChannel not registered in ChannelManager"));
+    }
+
+    /**
+     * Integrates the OpenIM channel (when {@code agentscope.channel.openim.enabled=true}) into the
+     * builder's gateway. The auto-configuration provides the admin client + Redis Stream inbox +
+     * idempotency beans; this method supplies the gateway (which lives inside BuilderBootstrap) and
+     * starts the durable consumer.
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "builder.channel.openim",
+            name = "enabled",
+            havingValue = "true")
+    public io.agentscope.extensions.channel.openim.OpenImChannelIntegrator openimChannelIntegrator(
+            BuilderBootstrap bootstrap,
+            io.agentscope.extensions.channel.openim.OpenImChannelProperties props,
+            io.agentscope.extensions.channel.openim.OpenImAdminClient adminClient,
+            io.agentscope.extensions.channel.openim.BotLlmClient botLlmClient,
+            io.agentscope.extensions.channel.openim.BotDirectory botDirectory,
+            io.agentscope.extensions.channel.openim.RedisStreamInbox inbox,
+            io.agentscope.extensions.channel.openim.IdempotencyGuard idempotency) {
+        io.agentscope.extensions.channel.openim.OpenImChannelIntegrator integrator =
+                new io.agentscope.extensions.channel.openim.OpenImChannelIntegrator(
+                        props, adminClient, botLlmClient, botDirectory, inbox, idempotency);
+        integrator.integrate(bootstrap.gateway(), bootstrap.channelManager());
+        return integrator;
     }
 
     // -----------------------------------------------------------------

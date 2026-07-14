@@ -1,0 +1,79 @@
+# =============================================================================
+# OpenIM Channel — example configuration
+# =============================================================================
+# Copy the relevant block into your application.yml and adjust values.
+# Requires the following dependencies on the classpath:
+#   - agentscope-extensions-channel-openim   (this module)
+#   - agentscope-extensions-model-dashscope  (or another model provider)
+#   - agentscope-spring-boot-starter          (provides HarnessAgent bean)
+# =============================================================================
+
+agentscope:
+  # ---- Model (e.g. Alibaba Bailian / DashScope) ----
+  # Set DASHSCOPE_API_KEY env var. The model resolves via SPI.
+  model:
+    # Provide a Model bean or rely on the model starter's auto-detection.
+
+  # ---- HarnessAgent (provided by agentscope-spring-boot-starter) ----
+  agent:
+    enabled: true
+    name: openim-bot
+    sys-prompt: >
+      You are a helpful assistant on an OpenIM instant-messaging platform.
+      Reply concisely in the user's language.
+
+  # ---- OpenIM channel ----
+  channel:
+    openim:
+      enabled: true
+
+      # OpenIM chat API base URL (the api port, default 10002)
+      api-url: http://localhost:10002
+
+      # OpenIM shared secret — MUST match open-im-server shared.yml -> Secret
+      secret: openIM123
+
+      # Admin userID used to obtain the global admin token.
+      # MUST be listed in open-im-server shared.yml -> IMAdminUser.userIDs
+      admin-user-id: imAdmin
+
+      # Default sender nickname for reply messages when the bot's own nickname is unknown
+      # (e.g. normal bots whose nickname isn't in bot_llm_config). Super bots use their user-table
+      # nickname; this is only a fallback.
+      default-bot-nickname: AI助手
+
+      # HTTP timeout for OpenIM API calls (seconds)
+      http-timeout-seconds: 30
+
+      # Default agent id bound to this channel (optional; falls back to main agent)
+      # default-agent-id: openim-bot
+
+      # ---- Redis-backed durable inbox ----
+      redis:
+        address: redis://localhost:6379
+        # Stream key for the durable inbox
+        stream-key: agentscope:channel:openim:inbox
+        # Consumer group (shared by all replicas for load balancing)
+        consumer-group: openim-channel
+        # Per-instance consumer name (auto-generated UUID suffix if blank)
+        # consumer-name: channel-1
+        # Processing lock TTL (seconds) — renewed by a watchdog at TTL/3
+        lock-ttl-seconds: 30
+        # Done-marker TTL (hours) — prevents reprocessing of completed messages
+        done-ttl-hours: 24
+        # Idle time after which a pending entry is reclaimed by XAUTOCLAIM (minutes)
+        stale-after-minutes: 5
+
+# =============================================================================
+# OpenIM server side (open-im-server config/webhooks.yml)
+# =============================================================================
+# Point OpenIM's webhook URL at this channel service. Example:
+#
+# url: http://<this-service-host>:<port>
+# afterMsgSaveDB:
+#   enable: true
+#   timeout: 5
+# afterSendGroupMsg:
+#   enable: true
+#   timeout: 5
+# =============================================================================

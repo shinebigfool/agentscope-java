@@ -1,0 +1,112 @@
+/*
+ * Copyright 2024-2026 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.agentscope.extensions.channel.openim;
+
+import io.agentscope.harness.agent.gateway.ChannelManager;
+import io.agentscope.harness.agent.gateway.Gateway;
+import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
+import java.time.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Helper that host applications call to wire the {@link OpenImChannel} into their gateway.
+ *
+ * <p>Gateway construction is application-specific (BuilderApp keeps it inside {@code
+ * BuilderBootstrap}, standalone apps may use {@code GatewayBootstrap}). This class encapsulates the
+ * channel creation + gateway init + consumer startup so each host app only needs one call:
+ *
+ * <pre>{@code
+ * // In a @Bean method that has the gateway available:
+ * OpenImChannelIntegrator integrator = new OpenImChannelIntegrator(props, adminClient, inbox, idempotency);
+ * OpenImChannel channel = integrator.integrate(gateway, channelManager);
+ * // channel is now registered, initialized, and the inbox consumer is running.
+ * }</pre>
+ */
+public class OpenImChannelIntegrator {
+
+    private static final Logger log = LoggerFactory.getLogger(OpenImChannelIntegrator.class);
+
+    private final OpenImChannelProperties props;
+    private final OpenImAdminClient adminClient;
+    private final BotLlmClient botLlmClient;
+    private final BotDirectory botDirectory;
+    private final RedisStreamInbox inbox;
+    private final IdempotencyGuard idempotency;
+    private OpenImInboxConsumer consumer;
+
+    public OpenImChannelIntegrator(
+            OpenImChannelProperties props,
+            OpenImAdminClient adminClient,
+            BotLlmClient botLlmClient,
+            BotDirectory botDirectory,
+            RedisStreamInbox inbox,
+            IdempotencyGuard idempotency) {
+        this.props = props;
+        this.adminClient = adminClient;
+        this.botLlmClient = botLlmClient;
+        this.botDirectory = botDirectory;
+        this.inbox = inbox;
+        this.idempotency = idempotency;
+    }
+
+    /**
+     * Creates the OpenIM channel, injects the gateway, optionally registers it on the channel
+     * manager, and starts the durable inbox consumer.
+     *
+     * @param gateway the host application's gateway
+     * @param channelManager optional; when non-null the channel is registered on it
+     * @return the created (and started) channel
+     */
+    public OpenImChannel integrate(Gateway gateway, ChannelManager channelManager) {
+        ChannelConfig config =
+                props.getDefaultAgentId() != null
+                        ? ChannelConfig.of(OpenImConstants.TYPE, props.getDefaultAgentId())
+                        : ChannelConfig.of(OpenImConstants.TYPE);
+        OpenImChannel channel =
+                new OpenImChannel(
+                        OpenImConstants.TYPE,
+                        config,
+                        adminClient,
+                        botLlmClient,
+                        botDirectory,
+                        props.getDefaultBotNickname());
+        channel.init(gateway);
+
+        if (channelManager != null) {
+            channelManager.register(channel);
+        }
+
+        // Start the inbox consumer bound to the channel's dispatchTask.
+        consumer =
+                new OpenImInboxConsumer(
+                        inbox,
+                        idempotency,
+                        channel::dispatchTask,
+                        Duration.ofMinutes(props.getRedis().getStaleAfterMinutes()));
+        consumer.start();
+
+        log.info("OpenIM channel integrated; apiUrl={} consumerStarted=true", props.getApiUrl());
+        return channel;
+    }
+
+    /** Stops the inbox consumer. Call on application shutdown. */
+    public void stop() {
+        if (consumer != null) {
+            consumer.stop();
+        }
+    }
+}

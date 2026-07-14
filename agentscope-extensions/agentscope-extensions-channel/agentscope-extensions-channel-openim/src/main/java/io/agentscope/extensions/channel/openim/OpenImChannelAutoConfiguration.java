@@ -1,0 +1,194 @@
+/*
+ * Copyright 2024-2026 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.agentscope.extensions.channel.openim;
+
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.api.StatefulRedisConnection;
+import java.time.Duration;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Auto-configures the OpenIM channel infrastructure when {@code
+ * builder.channel.openim.enabled=true}: Redis connection, durable inbox, idempotency guard, OpenIM
+ * admin client, MongoDB-backed bot directory + LLM config store, and the normal-bot LLM client.
+ *
+ * <p>The {@link OpenImChannel} itself (which needs a {@link
+ * io.agentscope.harness.agent.gateway.Gateway}) is wired by the host application via {@link
+ * OpenImChannelIntegrator}.
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(OpenImChannelProperties.class)
+@ConditionalOnProperty(prefix = "builder.channel.openim", name = "enabled", havingValue = "true")
+public class OpenImChannelAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(OpenImChannelAutoConfiguration.class);
+
+    /** Lettuce RedisClient (shared by the normal connection and the Pub/Sub connection). */
+    @Bean(destroyMethod = "shutdown")
+    public RedisClient openimRedisClient(OpenImChannelProperties props) {
+        return RedisClient.create(props.getRedis().getAddress());
+    }
+
+    /** Shared Lettuce connection for Stream inbox + idempotency (thread-safe). */
+    @Bean(destroyMethod = "close")
+    public StatefulRedisConnection<String, String> openimRedisConnection(RedisClient redisClient) {
+        return redisClient.connect();
+    }
+
+    @Bean
+    public RedisStreamInbox openimRedisStreamInbox(
+            StatefulRedisConnection<String, String> conn, OpenImChannelProperties props) {
+        OpenImChannelProperties.Redis rc = props.getRedis();
+        String consumer = rc.getConsumerName();
+        if (consumer == null || consumer.isEmpty()) {
+            consumer = "consumer-" + UUID.randomUUID().toString().substring(0, 8);
+        }
+        RedisStreamInbox inbox =
+                new RedisStreamInbox(conn, rc.getStreamKey(), rc.getConsumerGroup(), consumer);
+        inbox.ensureGroup();
+        return inbox;
+    }
+
+    @Bean
+    public IdempotencyGuard openimIdempotencyGuard(
+            StatefulRedisConnection<String, String> conn, OpenImChannelProperties props) {
+        OpenImChannelProperties.Redis rc = props.getRedis();
+        return new IdempotencyGuard(
+                conn,
+                Duration.ofSeconds(rc.getLockTtlSeconds()),
+                Duration.ofHours(rc.getDoneTtlHours()));
+    }
+
+    @Bean
+    public OpenImAdminClient openimAdminClient(OpenImChannelProperties props) {
+        OpenImAdminClient client =
+                new OpenImAdminClient(
+                        props.getApiUrl(),
+                        props.getSecret(),
+                        props.getAdminUserId(),
+                        Duration.ofSeconds(props.getHttpTimeoutSeconds()));
+        client.warmUpToken();
+        log.info("openim admin token acquired (cached); adminUser={}", props.getAdminUserId());
+        return client;
+    }
+
+    /**
+     * Admin-API client for super-bot tools. Only created when {@code admin-api.url} is configured;
+     * otherwise null (super bots run without tools).
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "builder.channel.openim.admin-api",
+            name = "url")
+    public AdminApiClient openimAdminApiClient(OpenImChannelProperties props) {
+        OpenImChannelProperties.AdminApi cfg = props.getAdminApi();
+        AdminApiClient client =
+                new AdminApiClient(cfg.getUrl(), cfg.getToken(), Duration.ofSeconds(30));
+        log.info("admin-api client ready; url={}", cfg.getUrl());
+        return client;
+    }
+
+    // ------------------------------------------------------------------
+    //  MongoDB + bot directory (multi-bot support)
+    // ------------------------------------------------------------------
+
+    @Bean(destroyMethod = "close")
+    public MongoClient openimMongoClient(OpenImChannelProperties props) {
+        return MongoClients.create(props.getMongo().getUri());
+    }
+
+    @Bean
+    public MongoBotDirectoryStore openimMongoBotDirectoryStore(
+            MongoClient mongoClient, OpenImChannelProperties props) {
+        return new MongoBotDirectoryStore(mongoClient, props.getMongo().getDatabase());
+    }
+
+    @Bean
+    public MongoBotLlmConfigStore openimMongoBotLlmConfigStore(
+            MongoClient mongoClient, OpenImChannelProperties props) {
+        return new MongoBotLlmConfigStore(mongoClient, props.getMongo().getDatabase());
+    }
+
+    /**
+     * The bot directory: loads super bots (level=2) and normal bot ids (bot_llm_config) into memory,
+     * refreshed periodically.
+     */
+    @Bean(destroyMethod = "stop")
+    public BotDirectory openimBotDirectory(
+            MongoBotDirectoryStore dirStore,
+            MongoBotLlmConfigStore llmStore,
+            OpenImChannelProperties props) {
+        BotDirectory directory = new BotDirectory(dirStore, llmStore);
+        directory.refresh();
+        Duration interval = Duration.ofMinutes(props.getMongo().getBotRefreshIntervalMinutes());
+        directory.startAutoRefresh(interval);
+        log.info("bot directory initialized; refreshInterval={}m", interval.toMinutes());
+        return directory;
+    }
+
+    /** The normal-bot LLM config store, refreshed periodically. */
+    @Bean(destroyMethod = "stop")
+    public BotLlmConfigStore openimBotLlmConfigStore(
+            MongoBotLlmConfigStore mongoStore, OpenImChannelProperties props) {
+        BotLlmConfigStore store = new BotLlmConfigStore(mongoStore);
+        store.refresh();
+        Duration interval = Duration.ofMinutes(props.getMongo().getBotRefreshIntervalMinutes());
+        store.startAutoRefresh(interval);
+        log.info("bot llm config store initialized; refreshInterval={}m", interval.toMinutes());
+        return store;
+    }
+
+    /** Single-turn LLM client for normal bots (uses their own model/endpoint/key). */
+    @Bean
+    public BotLlmClient openimBotLlmClient(BotLlmConfigStore configStore) {
+        return new BotLlmClient(configStore);
+    }
+
+    /**
+     * Subscribes to the {@code openim:bridge:config-refresh} Pub/Sub channel so that bot directory
+     * + llm config changes made via admin-api are picked up instantly (sub-second), instead of
+     * waiting up to 5 minutes for the polling fallback.
+     */
+    @Bean(destroyMethod = "stop")
+    public ConfigRefreshSubscriber openimConfigRefreshSubscriber(
+            RedisClient redisClient, BotDirectory botDirectory, BotLlmConfigStore llmConfigStore) {
+        ConfigRefreshSubscriber subscriber =
+                new ConfigRefreshSubscriber(redisClient, botDirectory, llmConfigStore);
+        subscriber.start();
+        log.info(
+                "config refresh subscriber started on channel '{}'",
+                ConfigRefreshSubscriber.REFRESH_CHANNEL);
+        return subscriber;
+    }
+
+    /**
+     * Registers the webhook {@link OpenImWebhookController} as a bean so WebFlux's handler mapping
+     * picks up its {@code @PostMapping} routes.
+     */
+    @Bean
+    public OpenImWebhookController openimWebhookController(
+            RedisStreamInbox inbox, BotDirectory botDirectory) {
+        return new OpenImWebhookController(inbox, botDirectory);
+    }
+}

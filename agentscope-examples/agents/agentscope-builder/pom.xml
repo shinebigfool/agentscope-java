@@ -82,6 +82,26 @@
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-extensions-channel-gitlab</artifactId>
         </dependency>
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-channel-openim</artifactId>
+        </dependency>
+        <!-- Lettuce: runtime Redis client for the OpenIM channel's durable Stream inbox. -->
+        <dependency>
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+        </dependency>
+        <!-- MongoDB driver: runtime client for the OpenIM channel's bot directory (reads user +
+             bot_llm_config collections to identify super/normal bots). -->
+        <dependency>
+            <groupId>org.mongodb</groupId>
+            <artifactId>mongodb-driver-sync</artifactId>
+        </dependency>
+        <!-- OpenAI-compatible model: runtime model for the OpenIM channel's normal-bot single-turn chat. -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-openai</artifactId>
+        </dependency>
 
         <!-- Git skill repository: builder delegates to GitSkillRepository for marketplace listing/fetch -->
         <dependency>
