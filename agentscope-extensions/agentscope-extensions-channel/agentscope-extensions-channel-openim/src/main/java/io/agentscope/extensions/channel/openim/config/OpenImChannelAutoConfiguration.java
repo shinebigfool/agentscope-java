@@ -194,7 +194,7 @@ public class OpenImChannelAutoConfiguration {
     }
 
     /**
-     * Registers the webhook {@link OpenImWebhookController} as a bean so WebFlux's handler mapping
+     * Registers the webhook {@link io.agentscope.extensions.channel.openim.webhook.OpenImWebhookController} as a bean so WebFlux's handler mapping
      * picks up its {@code @PostMapping} routes.
      */
     @Bean

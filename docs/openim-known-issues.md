@@ -95,75 +95,128 @@ return next.apply(input).doOnComplete(() -> Mono.fromRunnable(...).subscribe());
 
 ---
 
-## 问题 2：已读标记"不生效"（会话数据污染）
 
-### 触发场景
-
-- bot 收到单聊消息后，调 `mark_conversation_as_read` 标记已读
-- 日志显示标记成功（`marked read; conv=... seq=...`），OpenIM server 也返回 `errCode=0`
-- 但客户端的已读状态没有更新
-
-### 现象
-
-OpenIM server 日志（`as_read.go:162`）：
-```
-MarkConversationAsRead  hasReadSeq: 504, req.HasReadSeq: 39
-```
-
-**bot 的当前 hasReadSeq 是 504，但请求只标记到 39**。
-
-### 根因
-
-OpenIM 的 `MarkConversationAsRead`（`as_read.go:179`）逻辑：
-```go
-if req.HasReadSeq > hasReadSeq {   // 39 > 504? → false
-    // 不执行 SetHasReadSeq，直接跳过
-}
-```
-
-当 `req.HasReadSeq < 当前 hasReadSeq` 时，OpenIM 认为是"过时标记"，直接跳过不更新。
-
-**数据证据**（MongoDB `seq_user` 集合）：
-```
-会话 si_2915978542_9608618823:
-  消息实际 seq: 1 ~ 40  (msg 文档只有 40 条)
-  max_seq:      51       (seq 分配器当前值)
-  read_seq:     504      ← ★ 远超 max_seq！
-```
-
-**根因是历史测试数据残留**：之前测试时这个会话有过大量消息（seq 推到了 500+），bot 的 `read_seq` 跟着推到了 504。后来消息记录被清理了（msg 文档只保留最近 100 条），但 `seq_user.read_seq` **没有被重置**——它还停在历史最高值 504。
-
-正常情况下 `read_seq` 永远 ≤ `max_seq`，两者同步推进。删除消息时如果只删 `msg` 文档不重置 `seq_user.read_seq`，就会产生这种不一致。
-
-**这不是 channel 的 bug**——代码逻辑和 bridge 完全一致（都用 `task.Seq` 标记）。
-
-### 验证方法
-
-用一个**全新的会话**（两个从没互发过消息的用户）测试，seq 从 1 开始正常递增，hasReadSeq 不会异常，标记已读会正常生效。
-
-### 推荐方案
-
-- **当前不动**：代码逻辑正确，问题是测试环境污染。清理测试数据或用新会话验证即可。
-- **如果想彻底避免**：标记已读前先查会话的 maxSeq，标记到 maxSeq 而非 webhook seq。但多一次 API 调用，且 bot 场景下"已读"状态意义不大（用户不需要看 bot 的已读未读）。
-
-### 当前状态
-
-**已排查清楚，非代码 bug**。测试环境污染导致 hasReadSeq 异常偏高。
 
 ---
 
-## 问题 3：调试日志级别（INFO 偏多）
+## 问题 2：单线程消费瓶颈（慢请求阻塞后续消息）
+
+### 触发场景
+
+- 多个用户同时给 bot 发消息
+- 或同一用户连续发多条消息
+- 其中一条消息触发了慢操作（LLM 调用 + tool function call，耗时 10-60 秒）
 
 ### 现象
 
-`AdminApiClient` 和 `GenericHttpTool` 当前用 `log.info` 打印每次 admin-api 请求/响应，正常运行时日志量较大。
+用户 B 发的消息要等用户 A 的消息处理完才开始处理：
 
-### 推荐
+```
+时间线:
+  t0: 用户A 发消息 → consumer 拿到 → 调 LLM + tool(10-60秒)
+  t1: 用户B 发消息 → 入 Redis Stream 等待
+  --- 用户B 等待 10-60 秒 ---
+  t2: 用户A 处理完 → consumer 才拿到用户B 的消息
+```
 
-调试完成后把以下日志改回 `log.debug`：
-- `AdminApiClient.call()`：`admin-api request: METHOD URL body=...` / `admin-api response: status=... body=...`
-- `GenericHttpTool.callAsync()`：`tool NAME called; METHOD path body=... → N chars`
+极端情况下（如 MemoryConsolidator 额外阻塞 60 秒，见问题 1），用户 B 可能等待 2 分钟以上。
+
+### 根因
+
+`OpenImInboxConsumer`（`redis/OpenImInboxConsumer.java:75`）使用 `Executors.newSingleThreadScheduledExecutor` 创建**单线程**消费循环。`runLoop()` 串行执行 `pop → process → ack`，一次只处理一条消息。在 `process` 期间（主要是 `gateway.run()` 调 LLM），后续消息全部积压在 Redis Stream 中等待。
+
+### Redis Stream Consumer Group 机制说明
+
+Redis Stream 的 consumer group 天然支持多消费者负载均衡：
+- 每条消息只会被一个 consumer 消费（`XREADGROUP ... >` 游标保证不重复）
+- 不同 consumer 各自拉取不同消息，自动分流
+- 当前 consumer name 用 `consumer-<UUID>`，每个实例唯一
+
+多实例部署时，不同实例的 consumer 从同一个 group 拉取，天然负载均衡，无需额外改动队列层代码。
+
+### 约束：同 session 必须串行
+
+同一用户（同一 session）的消息**必须串行处理**，否则 agent 的对话历史会错乱（msg1 和 msg2 并发执行，回复顺序不确定，记忆上下文混乱）。
+
+- **单实例**：`HarnessGateway` 内部的 `SessionTurnGate`（per-session `Semaphore(1)`）保证了同 session 串行
+- **多实例**：本地 `SessionTurnGate` 只管单实例内的线程，跨实例需要分布式锁
+
+### 推荐方案
+
+**方案 A：单实例多线程消费（推荐起步，改动最小）**
+
+把 `OpenImInboxConsumer` 从单线程改成线程池（可配置线程数，默认 4）：
+
+```
+Redis Stream
+  → N 个 consumer 线程并行 XREADGROUP(不同消息)
+  → 不同 session 的消息并行处理
+  → 同 session 的消息由 SessionTurnGate 串行(Semaphore 阻塞等待)
+```
+
+改动点：
+- `OpenImInboxConsumer`：`newSingleThreadScheduledExecutor` → `ThreadPoolExecutor`
+- `runLoop`：pop 到消息后提交到线程池，主循环继续 pop（不阻塞）
+- 需要限制每个线程 pop 后处理的并发数，避免积压太多 pending
+- `SessionTurnGate` 已有，不需要改
+
+风险：
+- `SessionTurnGate.acquire()` 是**阻塞式**的——如果线程 A 正在处理用户 1 的消息，线程 B 也拿到用户 1 的另一条消息，B 会阻塞在 `acquire()` 上。极端情况下所有线程都被同一 session 占住
+- 缓解：用 `tryAcquire(timeout)` 替代阻塞式 `acquire`，抢不到锁的消息不处理、留 pending 等 reclaim
+
+工作量：约 1 天
+
+**方案 B：多线程 + 非阻塞 session 锁（推荐生产）**
+
+方案 A 基础上，用 Redis 分布式锁替代本地 `SessionTurnGate`，且锁竞争失败的消息回退到 pending：
+
+```
+Redis Stream
+  → N 个 consumer 线程并行 XREADGROUP
+  → 每条消息处理前先抢 session 分布式锁(Redis SetNX)
+    → 抢到: 处理 + 回发 + 释放锁 + ACK
+    → 没抢到(同 session 有在处理): 不 ACK, 留 pending, 下轮 XAUTOCLAIM 重试
+```
+
+优点：线程不阻塞在锁等待上，资源利用率最高。同时为多实例部署做准备。
+
+工作量：约 2 天
+
+**方案 C：多实例部署（终极方案）**
+
+每个 agentscope 实例是独立的 consumer（不同 consumer name），共享同一个 Redis Stream consumer group。Redis Stream 天然负载均衡。
+
+```
+Redis Stream (consumer group: openim-channel)
+  ├── 实例 1 (consumer: instance-1) → 多线程消费
+  ├── 实例 2 (consumer: instance-2) → 多线程消费
+  └── 实例 N (consumer: instance-N) → 多线程消费
+```
+
+多实例的前提条件：
+
+| 需求 | 当前状态 | 多实例需要 |
+|---|---|---|
+| consumer name 唯一 | ✅ `consumer-<UUID>` | ✅ 已满足 |
+| 消息不重复消费 | ✅ consumer group `>` 游标 | ✅ 已满足 |
+| 幂等（防重复处理） | ✅ 双 key lock+done（Redis） | ✅ 已满足 |
+| 崩溃恢复 | ✅ XAUTOCLAIM reclaim | ✅ 已满足 |
+| **agent 状态共享** | ⚠️ InMemory/JsonFile(本地) | ❌ 需配 Redis/MySQL AgentStateStore |
+| **同 session 跨实例串行** | ✅ SessionTurnGate(本地) | ❌ 需分布式 session 锁（方案 B） |
+
+关键缺口：
+1. `AgentStateStore` 必须换成分布式的（`agentscope-extensions-redis` 或 `agentscope-extensions-mysql`），否则实例 A 的 agent 记忆实例 B 看不到。配置方式：`application.yml` 引入 `agentscope-extensions-redis` 依赖 + 提供 `DistributedStore` bean
+2. 跨实例的同 session 串行需要分布式锁（方案 B 的 Redis SetNX）
+
+工作量：方案 B + AgentStateStore 配置，约 3 天
 
 ### 当前状态
 
-**保留 INFO**（调试阶段，方便排查）。联调完成后改回 debug。
+**暂不改动**（单线程够用，用户量低）。已记录方案，等有性能压力或多实例需求时实施。建议从方案 A（单实例多线程）起步。
+
+### 相关代码
+
+- `redis/OpenImInboxConsumer.java:75`（`newSingleThreadScheduledExecutor` 单线程瓶颈）
+- `redis/RedisStreamInbox.java:92`（`pop` 方法，`XREADGROUP ... >`）
+- `agentscope-harness/.../gateway/SessionTurnGate.java`（per-session 串行锁）
+- `agentscope-harness/.../HarnessAgent.java:147`（线程安全 Javadoc）
