@@ -13,11 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.webhook;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.UUID;
@@ -42,9 +43,9 @@ import org.slf4j.LoggerFactory;
  *       requires this for sessionType=3).
  * </ul>
  */
-public class OpenImAdminClient {
+public class OpenImServerClient {
 
-    private static final Logger log = LoggerFactory.getLogger(OpenImAdminClient.class);
+    private static final Logger log = LoggerFactory.getLogger(OpenImServerClient.class);
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
 
     /** OpenIM errCode values that indicate the cached admin token is stale. */
@@ -61,7 +62,7 @@ public class OpenImAdminClient {
     // Cached admin token; guarded by this. Refreshed on token-class errors.
     private volatile String adminToken;
 
-    public OpenImAdminClient(String apiUrl, String secret, String adminUserId, Duration timeout) {
+    public OpenImServerClient(String apiUrl, String secret, String adminUserId, Duration timeout) {
         this.apiUrl = stripTrailingSlash(apiUrl);
         this.secret = secret;
         this.adminUserId = adminUserId;

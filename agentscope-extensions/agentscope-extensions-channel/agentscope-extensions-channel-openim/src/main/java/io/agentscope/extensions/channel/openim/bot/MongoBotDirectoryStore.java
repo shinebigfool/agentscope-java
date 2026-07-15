@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.bot;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
@@ -43,7 +43,7 @@ public class MongoBotDirectoryStore {
 
     private static final Logger log = LoggerFactory.getLogger(MongoBotDirectoryStore.class);
 
-    /** Super-bot level. See {@link BotType} javadoc for why 2 not 4. */
+    /** Super-bot level. See BotType javadoc for why 2 not 4. */
     public static final int SUPER_BOT_LEVEL = 2;
 
     private static final String COLL_USER = "user";

@@ -23,6 +23,17 @@ import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
+import io.agentscope.core.tool.Toolkit;
+import io.agentscope.extensions.channel.openim.OpenImChannelIntegrator;
+import io.agentscope.extensions.channel.openim.bot.BotDirectory;
+import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
+import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
+import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
+import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
+import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
+import io.agentscope.extensions.channel.openim.tool.AdminToolCatalog;
+import io.agentscope.extensions.channel.openim.tool.GenericHttpTool;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
 import io.agentscope.harness.agent.IsolationScope;
@@ -40,9 +51,11 @@ import java.util.Optional;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -183,8 +196,7 @@ public class BuilderConfig {
             ToolEventBus toolEventBus,
             BaseStore baseStore,
             Optional<AgentStateStore> sessionOpt,
-            @org.springframework.beans.factory.annotation.Autowired(required = false)
-                    io.agentscope.extensions.channel.openim.AdminApiClient adminApiClient)
+            @Autowired(required = false) AdminApiClient adminApiClient)
             throws IOException {
         Path cwd = resolveCwd();
         ensureAgentscopeConfig();
@@ -241,18 +253,15 @@ public class BuilderConfig {
                     // All 19 tools are mounted on the shared agent; the role-specific SystemMessage
                     // (injected per-turn by OpenImChannel) guides the LLM to use the right subset.
                     if (adminApiClient != null) {
-                        io.agentscope.core.tool.Toolkit tk = new io.agentscope.core.tool.Toolkit();
-                        for (io.agentscope.extensions.channel.openim.GenericHttpTool tool :
-                                io.agentscope.extensions.channel.openim.AdminToolCatalog
-                                        .allAdminTools(adminApiClient)) {
+                        Toolkit tk = new Toolkit();
+                        for (GenericHttpTool tool :
+                                AdminToolCatalog.allAdminTools(adminApiClient)) {
                             tk.registerAgentTool(tool);
                         }
                         b.toolkit(tk);
                         log.info(
                                 "registered {} admin-api tools on harness agent",
-                                io.agentscope.extensions.channel.openim.AdminToolCatalog
-                                        .allAdminTools(adminApiClient)
-                                        .size());
+                                AdminToolCatalog.allAdminTools(adminApiClient).size());
                     }
                 });
 
@@ -308,20 +317,20 @@ public class BuilderConfig {
      * starts the durable consumer.
      */
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+    @ConditionalOnProperty(
             prefix = "builder.channel.openim",
             name = "enabled",
             havingValue = "true")
-    public io.agentscope.extensions.channel.openim.OpenImChannelIntegrator openimChannelIntegrator(
+    public OpenImChannelIntegrator openimChannelIntegrator(
             BuilderBootstrap bootstrap,
-            io.agentscope.extensions.channel.openim.OpenImChannelProperties props,
-            io.agentscope.extensions.channel.openim.OpenImAdminClient adminClient,
-            io.agentscope.extensions.channel.openim.BotLlmClient botLlmClient,
-            io.agentscope.extensions.channel.openim.BotDirectory botDirectory,
-            io.agentscope.extensions.channel.openim.RedisStreamInbox inbox,
-            io.agentscope.extensions.channel.openim.IdempotencyGuard idempotency) {
-        io.agentscope.extensions.channel.openim.OpenImChannelIntegrator integrator =
-                new io.agentscope.extensions.channel.openim.OpenImChannelIntegrator(
+            OpenImChannelProperties props,
+            OpenImServerClient adminClient,
+            BotLlmClient botLlmClient,
+            BotDirectory botDirectory,
+            RedisStreamInbox inbox,
+            IdempotencyGuard idempotency) {
+        OpenImChannelIntegrator integrator =
+                new OpenImChannelIntegrator(
                         props, adminClient, botLlmClient, botDirectory, inbox, idempotency);
         integrator.integrate(bootstrap.gateway(), bootstrap.channelManager());
         return integrator;

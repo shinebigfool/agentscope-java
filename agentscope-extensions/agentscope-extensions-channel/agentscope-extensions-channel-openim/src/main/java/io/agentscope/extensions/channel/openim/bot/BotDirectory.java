@@ -13,8 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.bot;
 
+import io.agentscope.extensions.channel.openim.constant.AdminRole;
+import io.agentscope.extensions.channel.openim.constant.BotType;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;

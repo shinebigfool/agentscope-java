@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.bot;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;

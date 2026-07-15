@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.constant;
 
 /** System prompts for super bots, ported from {@code openim-bot-bridge/internal/agent/prompts.go}. */
 public final class AdminSystemPrompts {

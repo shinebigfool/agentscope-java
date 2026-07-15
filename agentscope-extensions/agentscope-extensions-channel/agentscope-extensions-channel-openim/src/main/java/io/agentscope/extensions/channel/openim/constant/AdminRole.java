@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.constant;
 
 /**
  * Administrative role of a super bot, derived by exact nickname match. Mirrors {@code

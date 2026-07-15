@@ -13,9 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.redis;
 
-import io.agentscope.extensions.channel.openim.RedisStreamInbox.InboxEntry;
+import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox.InboxEntry;
+import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -127,6 +128,7 @@ public class OpenImInboxConsumer {
     void process(InboxEntry entry) {
         OpenImTask task = entry.task();
         String serverMsgId = task.getServerMsgId();
+        IdempotencyGuard.AcquireResult lock = null;
         try {
             // 1) Already done? Drop the late duplicate.
             if (idempotency.isDone(serverMsgId)) {
@@ -138,7 +140,7 @@ public class OpenImInboxConsumer {
                 return;
             }
             // 2) Acquire the processing lock; if held, leave pending for reclaim.
-            IdempotencyGuard.AcquireResult lock = idempotency.acquireLock(serverMsgId);
+            lock = idempotency.acquireLock(serverMsgId);
             if (!lock.acquired()) {
                 log.debug("lock held elsewhere, leaving pending; task={}", task.getTaskId());
                 return;
@@ -168,15 +170,17 @@ public class OpenImInboxConsumer {
                     e);
             safeAckAndDelete(entry);
         } catch (Exception e) {
-            // Transient failure: leave in pending for reclaim; release lock now so a reclaiming
-            // peer does not have to wait the full TTL.
+            // Transient failure: leave in pending for reclaim; release lock with the correct token
+            // so a reclaiming peer does not have to wait the full TTL (matches bridge behavior).
             log.warn(
                     "task failed (will retry via reclaim); task={} err={}",
                     task.getTaskId(),
                     e.getMessage(),
                     e);
             try {
-                idempotency.releaseLock(serverMsgId, null);
+                if (lock != null) {
+                    idempotency.releaseLock(serverMsgId, lock.token());
+                }
             } catch (Exception ignored) {
                 // best-effort
             }

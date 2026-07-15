@@ -13,10 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.config;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import io.agentscope.extensions.channel.openim.bot.BotDirectory;
+import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
+import io.agentscope.extensions.channel.openim.bot.MongoBotDirectoryStore;
+import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
+import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
+import io.agentscope.extensions.channel.openim.redis.ConfigRefreshSubscriber;
+import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
+import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
+import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
+import io.agentscope.extensions.channel.openim.webhook.OpenImWebhookController;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Duration;
@@ -33,9 +44,9 @@ import org.springframework.context.annotation.Configuration;
  * builder.channel.openim.enabled=true}: Redis connection, durable inbox, idempotency guard, OpenIM
  * admin client, MongoDB-backed bot directory + LLM config store, and the normal-bot LLM client.
  *
- * <p>The {@link OpenImChannel} itself (which needs a {@link
+ * <p>The {@link io.agentscope.extensions.channel.openim.OpenImChannel} itself (which needs a {@link
  * io.agentscope.harness.agent.gateway.Gateway}) is wired by the host application via {@link
- * OpenImChannelIntegrator}.
+ * io.agentscope.extensions.channel.openim.OpenImChannelIntegrator}.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(OpenImChannelProperties.class)
@@ -81,9 +92,9 @@ public class OpenImChannelAutoConfiguration {
     }
 
     @Bean
-    public OpenImAdminClient openimAdminClient(OpenImChannelProperties props) {
-        OpenImAdminClient client =
-                new OpenImAdminClient(
+    public OpenImServerClient openimAdminClient(OpenImChannelProperties props) {
+        OpenImServerClient client =
+                new OpenImServerClient(
                         props.getApiUrl(),
                         props.getSecret(),
                         props.getAdminUserId(),

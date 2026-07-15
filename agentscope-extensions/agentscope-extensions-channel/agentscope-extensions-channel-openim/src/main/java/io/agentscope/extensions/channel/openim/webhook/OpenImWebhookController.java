@@ -13,11 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.webhook;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.extensions.channel.openim.bot.BotDirectory;
+import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
+import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.bot;
 
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -21,7 +21,6 @@ import io.agentscope.core.message.SystemMessage;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.model.ChatResponse;
-import io.agentscope.extensions.channel.openim.MongoBotLlmConfigStore.BotLlmConfig;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,10 +45,13 @@ public class BotLlmClient {
     /** Cache key → OpenAIChatModel. Keyed by config fingerprint (botId + endpoint + model + key). */
     private final Map<String, OpenAIChatModel> modelCache = new ConcurrentHashMap<>();
 
-    private volatile long cachedVersion = -1;
+    // Initialized to the store's version at construction time so the first call doesn't
+    // unnecessarily clear the (empty) cache. Subsequent bumps are detected naturally.
+    private volatile long cachedVersion;
 
     public BotLlmClient(BotLlmConfigStore configStore) {
         this.configStore = configStore;
+        this.cachedVersion = configStore.version();
     }
 
     /**
@@ -61,7 +63,7 @@ public class BotLlmClient {
      *     no text
      */
     public String reply(String botId, String question) {
-        BotLlmConfig cfg = configStore.getConfig(botId).orElse(null);
+        MongoBotLlmConfigStore.BotLlmConfig cfg = configStore.getConfig(botId).orElse(null);
         if (cfg == null) {
             log.warn("no llm config for normal bot {}; skipping reply", botId);
             return null;
@@ -79,7 +81,8 @@ public class BotLlmClient {
         return extractText(resp.getContent());
     }
 
-    private OpenAIChatModel getOrCreateModel(String botId, BotLlmConfig cfg) {
+    private OpenAIChatModel getOrCreateModel(
+            String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
         invalidateIfStale();
         String key = fingerprint(botId, cfg);
         return modelCache.computeIfAbsent(key, k -> buildModel(cfg));
@@ -94,7 +97,7 @@ public class BotLlmClient {
         }
     }
 
-    private static OpenAIChatModel buildModel(BotLlmConfig cfg) {
+    private static OpenAIChatModel buildModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
         return OpenAIChatModel.builder()
                 .apiKey(cfg.apiKey())
                 .modelName(cfg.model())
@@ -103,7 +106,7 @@ public class BotLlmClient {
                 .build();
     }
 
-    private static String fingerprint(String botId, BotLlmConfig cfg) {
+    private static String fingerprint(String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
         return botId + "|" + cfg.endpoint() + "|" + cfg.model() + "|" + cfg.apiKey();
     }
 

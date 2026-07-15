@@ -17,6 +17,11 @@ package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.extensions.channel.openim.bot.BotDirectory;
+import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
+import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
+import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import io.agentscope.harness.agent.gateway.Gateway;
 import io.agentscope.harness.agent.gateway.channel.Channel;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
@@ -32,7 +37,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * OpenIM channel adapter: converts an {@link OpenImTask} into an inbound turn, dispatches it through
- * the {@link Gateway} (a stateful agent run), and replies via {@link OpenImAdminClient}.
+ * the {@link Gateway} (a stateful agent run), and replies via {@link OpenImServerClient}.
  *
  * <p>Session isolation (first phase):
  *
@@ -52,7 +57,7 @@ public class OpenImChannel implements Channel {
     private final String channelId;
     private final ChannelConfig config;
     private final ChannelRouter router;
-    private final OpenImAdminClient adminClient;
+    private final OpenImServerClient adminClient;
     private final BotLlmClient botLlmClient;
     private final BotDirectory botDirectory;
     private final String defaultBotNickname;
@@ -62,7 +67,7 @@ public class OpenImChannel implements Channel {
     public OpenImChannel(
             String channelId,
             ChannelConfig config,
-            OpenImAdminClient adminClient,
+            OpenImServerClient adminClient,
             BotLlmClient botLlmClient,
             BotDirectory botDirectory,
             String defaultBotNickname) {

@@ -13,8 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.redis;
 
+import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
+import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import io.lettuce.core.Consumer;
 import io.lettuce.core.StreamMessage;
 import io.lettuce.core.XAutoClaimArgs;

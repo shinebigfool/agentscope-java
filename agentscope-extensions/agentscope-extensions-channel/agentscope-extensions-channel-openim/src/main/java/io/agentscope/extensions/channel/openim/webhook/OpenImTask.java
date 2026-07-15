@@ -13,10 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim;
+package io.agentscope.extensions.channel.openim.webhook;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.extensions.channel.openim.constant.AdminRole;
+import io.agentscope.extensions.channel.openim.constant.BotType;
+import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
 import java.util.UUID;
 
 /**
