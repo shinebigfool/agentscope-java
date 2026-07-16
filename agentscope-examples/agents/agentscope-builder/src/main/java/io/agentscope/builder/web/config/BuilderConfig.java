@@ -27,13 +27,13 @@ import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.channel.openim.OpenImChannelIntegrator;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import io.agentscope.extensions.channel.openim.tool.AdminToolCatalog;
 import io.agentscope.extensions.channel.openim.tool.GenericHttpTool;
+import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
 import io.agentscope.harness.agent.IsolationScope;
@@ -47,6 +47,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -254,14 +255,15 @@ public class BuilderConfig {
                     // (injected per-turn by OpenImChannel) guides the LLM to use the right subset.
                     if (adminApiClient != null) {
                         Toolkit tk = new Toolkit();
-                        for (GenericHttpTool tool :
-                                AdminToolCatalog.allAdminTools(adminApiClient)) {
+                        List<GenericHttpTool> adminTools =
+                                AdminToolCatalog.allAdminTools(adminApiClient);
+                        for (GenericHttpTool tool : adminTools) {
                             tk.registerAgentTool(tool);
                         }
                         b.toolkit(tk);
                         log.info(
                                 "registered {} admin-api tools on harness agent",
-                                AdminToolCatalog.allAdminTools(adminApiClient).size());
+                                adminTools.size());
                     }
                 });
 

@@ -17,12 +17,12 @@ package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.OpenImInboxConsumer;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
+import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.Gateway;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;

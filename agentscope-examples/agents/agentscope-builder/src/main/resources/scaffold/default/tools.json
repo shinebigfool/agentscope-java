@@ -1,13 +1,32 @@
 {
   "// description": "Builder tools allowlist for this agent. Remove this file to allow all tools.",
-  "// available":   ["read_file", "write_file", "edit_file", "list_files", "grep_files", "glob_files", "execute", "memory_search", "memory_get", "session_search", "session_list", "session_history"],
   "allow": [
     "read_file",
     "write_file",
     "edit_file",
     "list_files",
     "grep_files",
-    "glob_files"
+    "glob_files",
+    "create_user",
+    "get_user",
+    "list_users",
+    "delete_user",
+    "assign_role",
+    "list_roles",
+    "list_user_roles",
+    "get_user_permissions",
+    "remove_role",
+    "list_orgs",
+    "create_org",
+    "update_org",
+    "delete_org",
+    "list_org_members",
+    "add_org_members",
+    "update_member_role",
+    "remove_org_member",
+    "get_bot_llm_config",
+    "set_bot_llm_config",
+    "delete_bot_llm_config"
   ],
   "deny": []
 }
