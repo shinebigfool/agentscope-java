@@ -88,13 +88,15 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- OpenAI-compatible model for normal-bot single-turn chat -->
-        <dependency>
-            <groupId>io.agentscope</groupId>
-            <artifactId>agentscope-extensions-model-openai</artifactId>
-            <version>${revision}</version>
-            <scope>provided</scope>
-        </dependency>
+        <!--
+             Model providers are intentionally NOT declared here.
+             BotLlmClient resolves models via ModelRegistry SPI (agentscope-core),
+             which discovers providers (dashscope / openai / anthropic / gemini / ollama / ...)
+             from the classpath at runtime. Which providers are available is decided by the
+             final application (e.g. agentscope-builder/pom.xml), not by this channel module.
+             Adding a new provider = add its agentscope-extensions-model-xxx jar to the app,
+             no change needed here.
+        -->
 
         <!-- Reactor (gateway returns Mono/Flux) -->
         <dependency>

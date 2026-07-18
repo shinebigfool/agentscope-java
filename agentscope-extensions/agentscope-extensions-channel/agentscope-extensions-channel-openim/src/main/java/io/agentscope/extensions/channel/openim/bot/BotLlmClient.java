@@ -20,8 +20,11 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.SystemMessage;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.model.CachePolicy;
 import io.agentscope.core.model.ChatResponse;
-import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ModelCreationContext;
+import io.agentscope.core.model.ModelRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,8 +33,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Single-turn LLM client for normal bots. Uses {@link OpenAIChatModel} (OpenAI-compatible) to call
- * the bot's configured endpoint with the bot's own model/apiKey/systemPrompt. No memory, no tools.
+ * Single-turn LLM client for normal bots. Resolves the model via the agentscope {@link ModelRegistry}
+ * SPI, so any provider on the classpath (dashscope / openai / anthropic / gemini / ollama / ...) is
+ * supported without code changes here. The bot's config {@code provider} + {@code model} are joined
+ * into a SPI model id ({@code "<provider>:<model>"}); {@code apiKey} / {@code endpoint} flow through
+ * {@link ModelCreationContext}. Uses the bot's own model/apiKey/systemPrompt. No memory, no tools.
  *
  * <p>Model instances are cached per bot and invalidated when the {@link BotLlmConfigStore} version
  * bumps (i.e. a refresh detected config changes).
@@ -42,8 +48,8 @@ public class BotLlmClient {
 
     private final BotLlmConfigStore configStore;
 
-    /** Cache key → OpenAIChatModel. Keyed by config fingerprint (botId + endpoint + model + key). */
-    private final Map<String, OpenAIChatModel> modelCache = new ConcurrentHashMap<>();
+    /** Cache key → Model. Keyed by config fingerprint (botId + provider + endpoint + model + key). */
+    private final Map<String, Model> modelCache = new ConcurrentHashMap<>();
 
     // Initialized to the store's version at construction time so the first call doesn't
     // unnecessarily clear the (empty) cache. Subsequent bumps are detected naturally.
@@ -68,7 +74,7 @@ public class BotLlmClient {
             log.warn("no llm config for normal bot {}; skipping reply", botId);
             return null;
         }
-        OpenAIChatModel model = getOrCreateModel(botId, cfg);
+        Model model = getOrCreateModel(botId, cfg);
         List<Msg> messages = new ArrayList<>(2);
         if (cfg.systemPrompt() != null && !cfg.systemPrompt().isEmpty()) {
             messages.add(new SystemMessage(cfg.systemPrompt()));
@@ -81,8 +87,7 @@ public class BotLlmClient {
         return extractText(resp.getContent());
     }
 
-    private OpenAIChatModel getOrCreateModel(
-            String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
+    private Model getOrCreateModel(String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
         invalidateIfStale();
         String key = fingerprint(botId, cfg);
         return modelCache.computeIfAbsent(key, k -> buildModel(cfg));
@@ -97,17 +102,85 @@ public class BotLlmClient {
         }
     }
 
-    private static OpenAIChatModel buildModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
-        return OpenAIChatModel.builder()
-                .apiKey(cfg.apiKey())
-                .modelName(cfg.model())
-                .baseUrl(cfg.endpoint())
-                .stream(false) // single-turn, non-streaming
-                .build();
+    /**
+     * Builds the model via {@link ModelRegistry} SPI dispatch.
+     *
+     * <p>The bot config's {@code provider} + {@code model} are joined into a SPI model id of the form
+     * {@code "<provider>:<model>"} (e.g. {@code "dashscope:qwen-turbo"}, {@code "openai:gpt-4o"}).
+     * The first SPI provider whose {@code supports(modelId)} matches is selected, so adding a new
+     * provider only requires putting its extension jar on the classpath — no code change here.
+     */
+    private static Model buildModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
+        String provider = normalizeProvider(cfg.provider());
+        String modelName = trimToNull(cfg.model());
+        if (provider == null || modelName == null) {
+            throw new IllegalArgumentException(
+                    "bot llm config is missing provider or model; provider="
+                            + cfg.provider()
+                            + " model="
+                            + cfg.model());
+        }
+        String modelId = provider + ":" + modelName;
+        ModelCreationContext ctx =
+                ModelCreationContext.builder()
+                        .apiKey(trimToNull(cfg.apiKey()))
+                        .baseUrl(normalizeEndpoint(cfg, provider))
+                        .stream(false)
+                        .cachePolicy(CachePolicy.ENABLED)
+                        .cacheId(modelId)
+                        .build();
+        return ModelRegistry.resolve(modelId, ctx);
+    }
+
+    /**
+     * Picks the endpoint to pass to the provider.
+     *
+     * <p>The {@code endpoint} field in mongo historically stores the DashScope <em>OpenAI-compatible
+     * mode</em> URL ({@code .../compatible-mode/v1}). That URL is only valid for the {@code openai}
+     * provider; feeding it to a native SDK (e.g. {@code dashscope}) makes the SDK append its native
+     * API path and yields HTTP 404. To stay backward-compatible without requiring a data migration,
+     * we drop the endpoint whenever it looks like a compatible-mode URL and the provider is not
+     * {@code openai}; the native SDK then falls back to its built-in default base URL.
+     */
+    private static String normalizeEndpoint(
+            MongoBotLlmConfigStore.BotLlmConfig cfg, String provider) {
+        String endpoint = trimToNull(cfg.endpoint());
+        if (endpoint == null) {
+            return null;
+        }
+        if (endpoint.contains("compatible-mode") && !provider.equals("openai")) {
+            // compatible-mode URL is OpenAI-protocol only; let the native SDK use its default.
+            return null;
+        }
+        return endpoint;
+    }
+
+    private static String normalizeProvider(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim().toLowerCase();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static String fingerprint(String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
-        return botId + "|" + cfg.endpoint() + "|" + cfg.model() + "|" + cfg.apiKey();
+        return botId
+                + "|"
+                + cfg.provider()
+                + "|"
+                + cfg.endpoint()
+                + "|"
+                + cfg.model()
+                + "|"
+                + cfg.apiKey();
     }
 
     private static String extractText(List<ContentBlock> content) {
