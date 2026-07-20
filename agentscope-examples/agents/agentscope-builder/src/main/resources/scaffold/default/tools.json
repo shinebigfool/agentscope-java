@@ -26,7 +26,12 @@
     "remove_org_member",
     "get_bot_llm_config",
     "set_bot_llm_config",
-    "delete_bot_llm_config"
+    "delete_bot_llm_config",
+    "list_models",
+    "get_model",
+    "create_model",
+    "update_model",
+    "delete_model"
   ],
   "deny": []
 }

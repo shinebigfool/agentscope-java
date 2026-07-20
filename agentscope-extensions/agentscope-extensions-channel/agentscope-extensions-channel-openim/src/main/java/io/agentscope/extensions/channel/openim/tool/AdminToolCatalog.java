@@ -389,11 +389,136 @@ public final class AdminToolCatalog {
         return tools;
     }
 
-    /** Returns all 19 admin tools (app-admin + llm-admin). */
+    // ------------------------------------------------------------------
+    //  Model Registry tools (大模型注册表管理)
+    // ------------------------------------------------------------------
+
+    /** Returns the 5 model-registry tools (list/get/create/update/delete models). */
+    public static List<GenericHttpTool> modelRegistryTools(AdminApiClient client) {
+        List<GenericHttpTool> tools = new ArrayList<>();
+        tools.add(
+                http(
+                        client,
+                        "list_models",
+                        "查询系统中的所有已注册大模型（包括线上模型和离线模型）。当用户想了解系统里有哪些可用模型时使用。",
+                        "GET",
+                        "/api/models",
+                        true,
+                        () ->
+                                Map.of(
+                                        "type",
+                                        "object",
+                                        "properties",
+                                        Map.of(
+                                                "page", num("页码，从 1 开始，默认 1", false),
+                                                "size", num("每页数量，默认 10", false)))));
+        tools.add(
+                http(
+                        client,
+                        "get_model",
+                        "查询单个大模型的详细信息（提供商、模型名、Endpoint、来源等）。当用户想了解某个具体模型的配置时使用。",
+                        "GET",
+                        "/api/model/:id",
+                        true,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties", Map.of("id", str("模型 ID", true)),
+                                        "required", List.of("id"))));
+        tools.add(
+                http(
+                        client,
+                        "create_model",
+                        "在大模型注册表中创建一条新的模型记录。用于注册线上模型（如百炼/OpenAI）或手动注册离线模型。provider 可填"
+                            + " ollama/dashscope/openai/deepseek；source 可填 online/offline；status 可填"
+                            + " active/inactive。",
+                        "POST",
+                        "/api/model",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "modelId",
+                                                                str(
+                                                                        "模型 ID（唯一标识，如"
+                                                                            + " qwen-plus-prod）",
+                                                                        true),
+                                                        "name", str("显示名（如 通义千问Plus生产环境）", true),
+                                                        "provider",
+                                                                str(
+                                                                        "提供商：ollama / dashscope /"
+                                                                            + " openai / deepseek",
+                                                                        false),
+                                                        "modelName",
+                                                                str(
+                                                                        "实际模型名（API 调用时的 model 参数，如"
+                                                                                + " qwen-plus）",
+                                                                        false),
+                                                        "endpoint",
+                                                                str(
+                                                                        "API 地址（如"
+                                                                            + " https://dashscope.aliyuncs.com/compatible-mode/v1）",
+                                                                        false),
+                                                        "apiKey",
+                                                                str(
+                                                                        "API Key（Ollama 填 ollama）",
+                                                                        false),
+                                                        "source",
+                                                                str(
+                                                                        "来源：online（线上API）/"
+                                                                            + " offline（离线Ollama）",
+                                                                        false),
+                                                        "status",
+                                                                str("状态：active / inactive", false),
+                                                        "description", str("描述", false)),
+                                        "required", List.of("modelId", "name"))));
+        tools.add(
+                http(
+                        client,
+                        "update_model",
+                        "更新大模型注册表中的模型信息。只需传入要更新的字段。",
+                        "PUT",
+                        "/api/model/:id",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "id", str("模型 ID", true),
+                                                        "name", str("新的显示名", false),
+                                                        "provider", str("新的提供商", false),
+                                                        "modelName", str("新的模型名", false),
+                                                        "endpoint", str("新的 API 地址", false),
+                                                        "apiKey", str("新的 API Key", false),
+                                                        "source", str("新的来源", false),
+                                                        "status", str("新的状态", false),
+                                                        "description", str("新的描述", false)),
+                                        "required", List.of("id"))));
+        tools.add(
+                http(
+                        client,
+                        "delete_model",
+                        "从大模型注册表中删除一条模型记录。删除后该模型不再可用（已绑定的 bot 需要重新配置）。",
+                        "DELETE",
+                        "/api/model/:id",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties", Map.of("id", str("要删除的模型 ID", true)),
+                                        "required", List.of("id"))));
+        return tools;
+    }
+
+    /** Returns all admin tools (app-admin + llm-admin + model-registry). */
     public static List<GenericHttpTool> allAdminTools(AdminApiClient client) {
         List<GenericHttpTool> all = new ArrayList<>();
         all.addAll(appAdminTools(client));
         all.addAll(llmAdminTools(client));
+        all.addAll(modelRegistryTools(client));
         return all;
     }
 
