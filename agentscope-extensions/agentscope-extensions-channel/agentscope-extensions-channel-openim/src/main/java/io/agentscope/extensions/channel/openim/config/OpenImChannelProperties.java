@@ -72,6 +72,9 @@ public class OpenImChannelProperties {
     /** Admin-API connection (for super-bot tools: user/role/org/llm-config management). */
     private AdminApi adminApi = new AdminApi();
 
+    /** Ollama connection for offline model management (create/list/delete models). */
+    private Ollama ollama = new Ollama();
+
     /** Redis-backed durable inbox (Stream + idempotency keys). */
     private Redis redis = new Redis();
 
@@ -127,6 +130,14 @@ public class OpenImChannelProperties {
 
     public void setAdminApi(AdminApi adminApi) {
         this.adminApi = adminApi;
+    }
+
+    public Ollama getOllama() {
+        return ollama;
+    }
+
+    public void setOllama(Ollama ollama) {
+        this.ollama = ollama;
     }
 
     public int getHttpTimeoutSeconds() {
@@ -277,6 +288,52 @@ public class OpenImChannelProperties {
 
         public void setToken(String token) {
             this.token = token;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  Ollama config (offline model management)
+    // ------------------------------------------------------------------
+
+    /** Ollama connection for offline model management. */
+    public static class Ollama {
+
+        /** Ollama API base URL, e.g. {@code http://localhost:11434}. Leave blank to disable. */
+        private String url = "";
+
+        /** Directory where downloaded .gguf model files are stored (must be readable by Ollama). */
+        private String modelDir = System.getProperty("user.home") + "/.agentscope/models";
+
+        /** Default endpoint for registered offline models (usually the Ollama OpenAI-compatible URL). */
+        private String defaultEndpoint = "http://localhost:11434/v1";
+
+        /** Whether offline model management is enabled. */
+        public boolean isEnabled() {
+            return url != null && !url.isBlank();
+        }
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        public String getModelDir() {
+            return modelDir;
+        }
+
+        public void setModelDir(String modelDir) {
+            this.modelDir = modelDir;
+        }
+
+        public String getDefaultEndpoint() {
+            return defaultEndpoint;
+        }
+
+        public void setDefaultEndpoint(String defaultEndpoint) {
+            this.defaultEndpoint = defaultEndpoint;
         }
     }
 

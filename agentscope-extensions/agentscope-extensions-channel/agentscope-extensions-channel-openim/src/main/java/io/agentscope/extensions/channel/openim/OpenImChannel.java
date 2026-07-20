@@ -19,6 +19,7 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
@@ -60,6 +61,7 @@ public class OpenImChannel implements Channel {
     private final OpenImServerClient adminClient;
     private final BotLlmClient botLlmClient;
     private final BotDirectory botDirectory;
+    private final ModelInstallService modelInstallService;
     private final String defaultBotNickname;
 
     private volatile Gateway gateway;
@@ -70,6 +72,7 @@ public class OpenImChannel implements Channel {
             OpenImServerClient adminClient,
             BotLlmClient botLlmClient,
             BotDirectory botDirectory,
+            ModelInstallService modelInstallService,
             String defaultBotNickname) {
         this.channelId = Objects.requireNonNull(channelId, "channelId");
         this.config = Objects.requireNonNull(config, "config");
@@ -77,6 +80,7 @@ public class OpenImChannel implements Channel {
         this.adminClient = Objects.requireNonNull(adminClient, "adminClient");
         this.botLlmClient = botLlmClient; // nullable — super bots don't need it
         this.botDirectory = botDirectory; // for resolving bot nickname on reply
+        this.modelInstallService = modelInstallService; // nullable — disabled if no Ollama
         this.defaultBotNickname = defaultBotNickname != null ? defaultBotNickname : "AgentScope";
     }
 
@@ -126,7 +130,10 @@ public class OpenImChannel implements Channel {
         }
 
         String text;
-        if (task.isSuperBot()) {
+        if (task.getQuestion().startsWith("__INSTALL_MODEL__:")) {
+            // Special task: install offline model from file message
+            text = dispatchModelInstall(task);
+        } else if (task.isSuperBot()) {
             text = dispatchViaGateway(task);
         } else {
             text = dispatchViaLlm(task);
@@ -178,6 +185,47 @@ public class OpenImChannel implements Channel {
                 task.getOperationId(),
                 task.getBotUserId());
         return botLlmClient.reply(task.getBotUserId(), task.getQuestion());
+    }
+
+    /**
+     * Model install path: triggered when a user sends a file message after saying "install model".
+     * Parses the file message content, downloads the .gguf, loads into Ollama, registers in
+     * model_registry.
+     */
+    private String dispatchModelInstall(OpenImTask task) {
+        if (modelInstallService == null) {
+            return "模型安装功能未启用（Ollama 未配置）。";
+        }
+        // The question field contains "__INSTALL_MODEL__:" + the file message content JSON
+        String fileContentJson = task.getQuestion().substring("__INSTALL_MODEL__:".length());
+        try {
+            com.fasterxml.jackson.databind.JsonNode content =
+                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(fileContentJson);
+            String filePath = content.path("filePath").asText("");
+            String fileName = content.path("fileName").asText("model.gguf");
+
+            if (!fileName.endsWith(".gguf")) {
+                return "文件格式不支持，请发送 .gguf 格式的模型文件。收到的文件名: " + fileName;
+            }
+
+            log.info(
+                    "installing model; task={} file={} path={}",
+                    task.getTaskId(),
+                    fileName,
+                    filePath);
+
+            String modelName =
+                    modelInstallService.installModel(
+                            filePath, fileName, task.getOperationId(), fileContentJson);
+
+            return "模型安装成功！\n\n模型名: "
+                    + modelName
+                    + "\nEndpoint: "
+                    + "已注册到系统模型列表。\n\n现在可以通过对话将此模型绑定给某个 bot 使用。";
+        } catch (Exception e) {
+            log.error("model install failed; task={} err={}", task.getTaskId(), e.getMessage(), e);
+            return "模型安装失败: " + e.getMessage();
+        }
     }
 
     /** Sends the reply text back to OpenIM, branching on session type. */

@@ -27,6 +27,9 @@ public final class OpenImConstants {
     /** constant.Text — single-chat text message. */
     public static final int CONTENT_TYPE_TEXT = 101;
 
+    /** constant.File — file message (used for offline model install). */
+    public static final int CONTENT_TYPE_FILE = 105;
+
     /** constant.AtText — group @-mention message. */
     public static final int CONTENT_TYPE_AT_TEXT = 106;
 

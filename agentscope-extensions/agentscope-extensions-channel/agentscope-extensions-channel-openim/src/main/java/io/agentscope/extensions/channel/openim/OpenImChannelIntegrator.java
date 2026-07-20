@@ -17,6 +17,7 @@ package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
@@ -52,6 +53,7 @@ public class OpenImChannelIntegrator {
     private final OpenImServerClient adminClient;
     private final BotLlmClient botLlmClient;
     private final BotDirectory botDirectory;
+    private final ModelInstallService modelInstallService;
     private final RedisStreamInbox inbox;
     private final IdempotencyGuard idempotency;
     private OpenImInboxConsumer consumer;
@@ -61,12 +63,14 @@ public class OpenImChannelIntegrator {
             OpenImServerClient adminClient,
             BotLlmClient botLlmClient,
             BotDirectory botDirectory,
+            ModelInstallService modelInstallService,
             RedisStreamInbox inbox,
             IdempotencyGuard idempotency) {
         this.props = props;
         this.adminClient = adminClient;
         this.botLlmClient = botLlmClient;
         this.botDirectory = botDirectory;
+        this.modelInstallService = modelInstallService;
         this.inbox = inbox;
         this.idempotency = idempotency;
     }
@@ -91,6 +95,7 @@ public class OpenImChannelIntegrator {
                         adminClient,
                         botLlmClient,
                         botDirectory,
+                        modelInstallService,
                         props.getDefaultBotNickname());
         channel.init(gateway);
 

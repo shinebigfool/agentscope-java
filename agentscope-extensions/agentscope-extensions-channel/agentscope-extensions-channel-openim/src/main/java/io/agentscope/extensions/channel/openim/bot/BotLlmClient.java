@@ -25,6 +25,7 @@ import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ModelCreationContext;
 import io.agentscope.core.model.ModelRegistry;
+import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -118,8 +119,18 @@ public class BotLlmClient {
                     "bot llm config is missing provider or model; provider="
                             + cfg.provider()
                             + " model="
-                            + cfg.model());
+                            + modelName);
         }
+        // For ollama provider, use OpenAIChatModel directly (Ollama exposes OpenAI-compatible API)
+        if ("ollama".equalsIgnoreCase(provider)) {
+            return OpenAIChatModel.builder()
+                    .apiKey(trimToNull(cfg.apiKey()) != null ? trimToNull(cfg.apiKey()) : "ollama")
+                    .modelName(modelName)
+                    .baseUrl(normalizeEndpoint(cfg, provider))
+                    .stream(false)
+                    .build();
+        }
+        // For other providers, use ModelRegistry SPI resolution
         String modelId = provider + ":" + modelName;
         ModelCreationContext ctx =
                 ModelCreationContext.builder()

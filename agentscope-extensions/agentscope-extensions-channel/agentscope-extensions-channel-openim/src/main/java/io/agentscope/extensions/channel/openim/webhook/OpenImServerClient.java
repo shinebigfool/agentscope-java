@@ -155,6 +155,11 @@ public class OpenImServerClient {
     //  Internals
     // ------------------------------------------------------------------
 
+    /** Returns the cached admin token for external callers (e.g. ModelInstallService). */
+    public String getAdminTokenForExternalUse() {
+        return getAdminTokenCached();
+    }
+
     /** Returns the cached token, fetching on first use. */
     private String getAdminTokenCached() {
         String token = adminToken;

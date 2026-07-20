@@ -31,7 +31,8 @@
     "get_model",
     "create_model",
     "update_model",
-    "delete_model"
+    "delete_model",
+    "install_model"
   ],
   "deny": []
 }

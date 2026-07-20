@@ -19,6 +19,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
+import io.agentscope.extensions.channel.openim.client.ModelInstallService;
+import io.agentscope.extensions.channel.openim.constant.AdminRole;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import java.util.Map;
@@ -53,42 +55,77 @@ public class OpenImWebhookController {
     private final ObjectMapper mapper = new ObjectMapper();
     private final RedisStreamInbox inbox;
     private final BotDirectory botDirectory;
+    private final ModelInstallService modelInstallService;
 
-    public OpenImWebhookController(RedisStreamInbox inbox, BotDirectory botDirectory) {
+    public OpenImWebhookController(
+            RedisStreamInbox inbox,
+            BotDirectory botDirectory,
+            ModelInstallService modelInstallService) {
         this.inbox = inbox;
         this.botDirectory = botDirectory;
+        this.modelInstallService = modelInstallService;
     }
 
     @PostMapping("/callbackAfterMsgSaveDBCommand")
     public Map<String, Object> handleSingleChatCallback(@RequestBody CallbackMsgReq req) {
         try {
-            if (req.contentType != OpenImConstants.CONTENT_TYPE_TEXT) {
-                return ack();
-            }
             // Multi-bot: check if recvID is a known bot (super or normal).
             BotDirectory.BotInfo bot = botDirectory.getBot(req.recvID).orElse(null);
             if (bot == null) {
-                // Not addressed to any bot; ACK and drop.
                 return ack();
             }
-            String text = parseTextContent(req.content);
-            if (text == null) {
-                log.warn("parse content failed; msgId={}", req.clientMsgID);
-                return ack();
-            }
-            String operationId = resolveOperationId(req);
-            OpenImTask task =
-                    OpenImTask.single(
-                            req.serverMsgID,
-                            operationId,
+
+            if (req.contentType == OpenImConstants.CONTENT_TYPE_TEXT) {
+                // Text message — normal flow
+                String text = parseTextContent(req.content);
+                if (text == null) {
+                    log.warn("parse content failed; msgId={}", req.clientMsgID);
+                    return ack();
+                }
+                String operationId = resolveOperationId(req);
+                OpenImTask task =
+                        OpenImTask.single(
+                                req.serverMsgID,
+                                operationId,
+                                bot.botUserId(),
+                                req.sendID,
+                                req.senderNickname,
+                                text,
+                                req.seq,
+                                bot.botType(),
+                                bot.adminRole());
+                enqueue(task, operationId, req.serverMsgID);
+            } else if (req.contentType == OpenImConstants.CONTENT_TYPE_FILE) {
+                // File message — check if there's a pending model install marker
+                // The marker is set by the agent itself (via the install_model tool), not by
+                // keyword matching in the webhook. This ensures only the LLM admin bot can
+                // trigger installs, and only when it explicitly decides to.
+                if (modelInstallService != null
+                        && bot.adminRole() == AdminRole.LLM
+                        && modelInstallService.checkAndConsumePending(
+                                bot.botUserId(), req.sendID)) {
+                    log.info(
+                            "file message with pending install marker; bot={} user={} msgId={}",
                             bot.botUserId(),
                             req.sendID,
-                            req.senderNickname,
-                            text,
-                            req.seq,
-                            bot.botType(),
-                            bot.adminRole());
-            enqueue(task, operationId, req.serverMsgID);
+                            req.serverMsgID);
+                    // Enqueue a special task for model installation
+                    String operationId = resolveOperationId(req);
+                    OpenImTask task =
+                            OpenImTask.single(
+                                    req.serverMsgID,
+                                    operationId,
+                                    bot.botUserId(),
+                                    req.sendID,
+                                    req.senderNickname,
+                                    "__INSTALL_MODEL__:" + req.content,
+                                    req.seq,
+                                    bot.botType(),
+                                    bot.adminRole());
+                    enqueue(task, operationId, req.serverMsgID);
+                }
+                // No pending marker — just ACK (normal file message, not for us)
+            }
         } catch (Exception e) {
             log.error(
                     "single-chat webhook handling failed; msgId={} err={}",

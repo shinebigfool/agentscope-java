@@ -198,8 +198,39 @@ public class OpenImChannelAutoConfiguration {
      * picks up its {@code @PostMapping} routes.
      */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "builder.channel.openim.ollama",
+            name = "url")
+    public io.agentscope.extensions.channel.openim.client.OllamaClient openimOllamaClient(
+            OpenImChannelProperties props) {
+        io.agentscope.extensions.channel.openim.client.OllamaClient client =
+                new io.agentscope.extensions.channel.openim.client.OllamaClient(
+                        props.getOllama().getUrl(), Duration.ofSeconds(60));
+        log.info("ollama client ready; url={}", props.getOllama().getUrl());
+        return client;
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(
+            io.agentscope.extensions.channel.openim.client.OllamaClient.class)
+    public io.agentscope.extensions.channel.openim.client.ModelInstallService
+            openimModelInstallService(
+                    io.agentscope.extensions.channel.openim.client.OllamaClient ollamaClient,
+                    OpenImServerClient openimClient,
+                    io.agentscope.extensions.channel.openim.tool.AdminApiClient adminApiClient,
+                    OpenImChannelProperties props,
+                    StatefulRedisConnection<String, String> redisConn) {
+        return new io.agentscope.extensions.channel.openim.client.ModelInstallService(
+                ollamaClient, openimClient, adminApiClient, props, redisConn);
+    }
+
+    @Bean
     public OpenImWebhookController openimWebhookController(
-            RedisStreamInbox inbox, BotDirectory botDirectory) {
-        return new OpenImWebhookController(inbox, botDirectory);
+            RedisStreamInbox inbox,
+            BotDirectory botDirectory,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+                    io.agentscope.extensions.channel.openim.client.ModelInstallService
+                            modelInstallService) {
+        return new OpenImWebhookController(inbox, botDirectory, modelInstallService);
     }
 }

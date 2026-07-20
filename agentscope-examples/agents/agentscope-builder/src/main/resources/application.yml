@@ -138,6 +138,10 @@ builder:
         done-ttl-hours: 24
         stale-after-minutes: 5
 
+      ollama:
+        url: http://localhost:11434
+        model-dir: ${user.home}/.agentscope/models
+        default-endpoint: http://localhost:11434/v1
       # ---- MongoDB (bot directory: user table level=2 + bot_llm_config) ----
       mongo:
         # OpenIM's bundled MongoDB (mapped to host port 37017)

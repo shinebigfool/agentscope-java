@@ -27,12 +27,14 @@ import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.channel.openim.OpenImChannelIntegrator;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import io.agentscope.extensions.channel.openim.tool.AdminToolCatalog;
 import io.agentscope.extensions.channel.openim.tool.GenericHttpTool;
+import io.agentscope.extensions.channel.openim.tool.InstallModelTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
@@ -197,7 +199,8 @@ public class BuilderConfig {
             ToolEventBus toolEventBus,
             BaseStore baseStore,
             Optional<AgentStateStore> sessionOpt,
-            @Autowired(required = false) AdminApiClient adminApiClient)
+            @Autowired(required = false) AdminApiClient adminApiClient,
+            @Autowired(required = false) ModelInstallService modelInstallService)
             throws IOException {
         Path cwd = resolveCwd();
         ensureAgentscopeConfig();
@@ -260,10 +263,14 @@ public class BuilderConfig {
                         for (GenericHttpTool tool : adminTools) {
                             tk.registerAgentTool(tool);
                         }
+                        // Register install_model tool if Ollama is configured
+                        if (modelInstallService != null) {
+                            tk.registerAgentTool(new InstallModelTool(modelInstallService));
+                        }
                         b.toolkit(tk);
                         log.info(
                                 "registered {} admin-api tools on harness agent",
-                                adminTools.size());
+                                adminTools.size() + (modelInstallService != null ? 1 : 0));
                     }
                 });
 
@@ -329,11 +336,18 @@ public class BuilderConfig {
             OpenImServerClient adminClient,
             BotLlmClient botLlmClient,
             BotDirectory botDirectory,
+            @Autowired(required = false) ModelInstallService modelInstallService,
             RedisStreamInbox inbox,
             IdempotencyGuard idempotency) {
         OpenImChannelIntegrator integrator =
                 new OpenImChannelIntegrator(
-                        props, adminClient, botLlmClient, botDirectory, inbox, idempotency);
+                        props,
+                        adminClient,
+                        botLlmClient,
+                        botDirectory,
+                        modelInstallService,
+                        inbox,
+                        idempotency);
         integrator.integrate(bootstrap.gateway(), bootstrap.channelManager());
         return integrator;
     }
