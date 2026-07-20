@@ -22,7 +22,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -97,21 +96,18 @@ public class BotDirectory {
             int superCount = newCache.size();
 
             // 2) Normal bots (have bot_llm_config) — skip if already super.
-            Set<String> normalIds = mongoStore.findNormalBotIds();
+            List<BotInfo> normalBots = mongoStore.findNormalBots();
             // Look up nicknames from llmConfigStore is not possible (config table has no nickname);
             // normal bots get a null nickname (unused in reply path — botNickname comes from
             // OpenImChannelProperties or could be fetched per-message; left null for now).
-            for (String botId : normalIds) {
+            for (BotInfo bot : normalBots) {
                 newCache.putIfAbsent(
-                        botId, new BotInfo(botId, null, BotType.NORMAL, AdminRole.NONE));
+                        bot.botUserId(), bot);
             }
 
             this.cache = newCache;
-            log.info(
-                    "bot directory refreshed: {} super, {} normal ({} total)",
-                    superCount,
-                    normalIds.size() - countIntersection(superBots, normalIds),
-                    newCache.size());
+            log.info("bot directory refreshed: {} super, {} normal ({} total)",
+                    superCount, normalBots.size(), newCache.size());
         } catch (Exception e) {
             log.warn(
                     "bot directory refresh failed, retaining old cache ({} bots): {}",
@@ -147,14 +143,4 @@ public class BotDirectory {
         }
     }
 
-    private static int countIntersection(
-            List<MongoBotDirectoryStore.SuperBotRecord> superBots, Set<String> normalIds) {
-        int n = 0;
-        for (MongoBotDirectoryStore.SuperBotRecord sb : superBots) {
-            if (normalIds.contains(sb.userId())) {
-                n++;
-            }
-        }
-        return n;
-    }
 }
