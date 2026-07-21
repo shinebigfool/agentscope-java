@@ -101,13 +101,15 @@ public class BotDirectory {
             // normal bots get a null nickname (unused in reply path — botNickname comes from
             // OpenImChannelProperties or could be fetched per-message; left null for now).
             for (BotInfo bot : normalBots) {
-                newCache.putIfAbsent(
-                        bot.botUserId(), bot);
+                newCache.putIfAbsent(bot.botUserId(), bot);
             }
 
             this.cache = newCache;
-            log.info("bot directory refreshed: {} super, {} normal ({} total)",
-                    superCount, normalBots.size(), newCache.size());
+            log.info(
+                    "bot directory refreshed: {} super, {} normal ({} total)",
+                    superCount,
+                    normalBots.size(),
+                    newCache.size());
         } catch (Exception e) {
             log.warn(
                     "bot directory refresh failed, retaining old cache ({} bots): {}",
@@ -142,5 +144,4 @@ public class BotDirectory {
             scheduler.shutdownNow();
         }
     }
-
 }

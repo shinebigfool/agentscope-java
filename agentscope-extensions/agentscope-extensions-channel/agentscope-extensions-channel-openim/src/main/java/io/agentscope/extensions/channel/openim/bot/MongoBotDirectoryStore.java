@@ -20,11 +20,9 @@ import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Aggregates;
 import com.mongodb.client.model.Filters;
-
-import java.util.*;
-
 import io.agentscope.extensions.channel.openim.constant.AdminRole;
 import io.agentscope.extensions.channel.openim.constant.BotType;
+import java.util.*;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.slf4j.Logger;
@@ -85,18 +83,25 @@ public class MongoBotDirectoryStore {
         MongoDatabase db = mongoClient.getDatabase(databaseName);
         MongoCollection<Document> coll = db.getCollection(COLL_BOT_LLM_CONFIG);
         Bson matchStage = Aggregates.match(Filters.ne(FIELD_ENABLED, false));
-        Bson lookupStage = Aggregates.lookup(
-                COLL_USER,      // 要关联的表名
-                FIELD_BOT_ID,     // COLL_BOT_LLM_CONFIG 表中的关联字段
-                FIELD_USER_ID,        // COLL_USER 表中的关联字段
-                "joined_user"     // 联表结果存放的临时数组名
-        );
-        Bson projectStage = new Document("$project", new Document()
-                // 保留原本的 bot_id (1表示保留)
-                .append(FIELD_BOT_ID, 1)
-                // 从联表出来的临时数组中，取第一个元素的 nickname 字段
-                .append(FIELD_NICKNAME, new Document("$arrayElemAt", Arrays.asList("$joined_user.nickname", 0)))
-        );
+        Bson lookupStage =
+                Aggregates.lookup(
+                        COLL_USER, // 要关联的表名
+                        FIELD_BOT_ID, // COLL_BOT_LLM_CONFIG 表中的关联字段
+                        FIELD_USER_ID, // COLL_USER 表中的关联字段
+                        "joined_user" // 联表结果存放的临时数组名
+                        );
+        Bson projectStage =
+                new Document(
+                        "$project",
+                        new Document()
+                                // 保留原本的 bot_id (1表示保留)
+                                .append(FIELD_BOT_ID, 1)
+                                // 从联表出来的临时数组中，取第一个元素的 nickname 字段
+                                .append(
+                                        FIELD_NICKNAME,
+                                        new Document(
+                                                "$arrayElemAt",
+                                                Arrays.asList("$joined_user.nickname", 0))));
         List<Bson> pipeline = Arrays.asList(matchStage, lookupStage, projectStage);
         List<BotDirectory.BotInfo> result = new ArrayList<>();
         for (Document doc : coll.aggregate(pipeline)) {
@@ -104,7 +109,6 @@ public class MongoBotDirectoryStore {
             String nickname = doc.getString(FIELD_NICKNAME);
             result.add(new BotDirectory.BotInfo(botId, nickname, BotType.NORMAL, AdminRole.NONE));
         }
-
 
         return result;
     }

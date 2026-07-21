@@ -38,7 +38,9 @@ public final class AdminToolCatalog {
                 http(
                         client,
                         "create_user",
-                        "创建一个新的用户账号。注册时会同时写入 user 表和 attributes 表。userID 可不传(系统自动生成),一般只需提供昵称即可。",
+                        "创建一个新的用户账号。走 chat 注册接口,写入 register/account/attribute/credential 4 张表和 user 表,保证该账号可用手机号+密码登录。"
+                            + "若传入 orgID,会自动把用户加入组织;若该组织配了默认模型,还会自动写 bot_llm_config(此时该用户会变成 NORMAL Bot,单聊他会被 LLM 自动回复)。"
+                            + "注意:手机号已注册会返回 409。",
                         "POST",
                         "/api/user/register",
                         false,
@@ -47,11 +49,12 @@ public final class AdminToolCatalog {
                                         "type", "object",
                                         "properties",
                                                 Map.of(
-                                                        "userID", str("用户 ID(可选,不传则系统自动生成)", false),
-                                                        "nickname", str("用户昵称", true),
-                                                        "phone", str("手机号(可选)", false),
-                                                        "email", str("邮箱(可选)", false)),
-                                        "required", List.of("nickname"))));
+                                                        "phoneNumber", str("手机号(必填,用于登录)", true),
+                                                        "password", str("密码(必填,用于登录)", true),
+                                                        "nickname", str("用户昵称(必填)", true),
+                                                        "areaCode", str("区号(可选,默认 +86)", false),
+                                                        "orgID", str("组织 ID(可选,传了自动加入组织并配默认模型)", false)),
+                                        "required", List.of("phoneNumber", "password", "nickname"))));
         tools.add(
                 http(
                         client,
@@ -200,7 +203,7 @@ public final class AdminToolCatalog {
                 http(
                         client,
                         "create_org",
-                        "创建一个新的组织。需要提供组织名称。",
+                        "创建一个新的组织。需要提供组织名称。可选设置默认模型(之后新成员加入该组织会自动按该模型配置 bot_llm_config,变成 NORMAL Bot)。",
                         "POST",
                         "/api/org",
                         false,
@@ -211,13 +214,17 @@ public final class AdminToolCatalog {
                                                 Map.of(
                                                         "name", str("组织名称,如 腾讯", true),
                                                         "display_tag",
-                                                                str("前端展示标记,如 @腾讯(可选)", false)),
+                                                                str("前端展示标记,如 @腾讯(可选)", false),
+                                                        "default_model_id",
+                                                                str(
+                                                                        "组织默认模型 ID(可选,引用 model_registry.model_id;设了之后新成员加入会自动按此模型配 bot_llm_config)",
+                                                                        false)),
                                         "required", List.of("name"))));
         tools.add(
                 http(
                         client,
                         "update_org",
-                        "更新组织信息(名称/展示标记/状态)。当用户要求修改组织名称或停用组织时使用。",
+                        "更新组织信息(名称/展示标记/默认模型/状态)。当用户要求修改组织名称、设置组织默认模型或停用组织时使用。",
                         "PUT",
                         "/api/org/:id",
                         false,
@@ -229,6 +236,10 @@ public final class AdminToolCatalog {
                                                         "id", str("组织 ID", true),
                                                         "name", str("新的组织名称(可选)", false),
                                                         "display_tag", str("新的展示标记(可选)", false),
+                                                        "default_model_id",
+                                                                str(
+                                                                        "新的默认模型 ID(可选,设为 model_registry.model_id)",
+                                                                        false),
                                                         "status", num("状态:0=正常 1=停用(可选)", false)),
                                         "required", List.of("id"))));
         tools.add(

@@ -28,6 +28,8 @@ package io.agentscope.extensions.channel.openim.constant;
 public enum AdminRole {
     APP,
     LLM,
+    ACCOUNT,
+    PERMISSION,
     NONE;
 
     /** Nickname constants — must match OpenIM init scripts. */
@@ -35,6 +37,9 @@ public enum AdminRole {
 
     public static final String NICKNAME_LLM_ADMIN = "大模型管理员";
 
+    public static final String NICKNAME_ACCOUNT_ADMIN = "账号管理员";
+
+    public static final String NICKNAME_PERMISSION_ADMIN = "权限管理员";
     /** Derives the admin role from the bot's nickname (exact match). */
     public static AdminRole fromNickname(String nickname) {
         if (NICKNAME_APP_ADMIN.equals(nickname)) {
@@ -42,6 +47,12 @@ public enum AdminRole {
         }
         if (NICKNAME_LLM_ADMIN.equals(nickname)) {
             return LLM;
+        }
+        if (NICKNAME_ACCOUNT_ADMIN.equals(nickname)) {
+            return ACCOUNT;
+        }
+        if (NICKNAME_PERMISSION_ADMIN.equals(nickname)) {
+            return PERMISSION;
         }
         return NONE;
     }
