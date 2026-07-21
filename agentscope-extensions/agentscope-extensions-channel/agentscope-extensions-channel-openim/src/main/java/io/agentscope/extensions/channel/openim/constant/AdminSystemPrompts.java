@@ -69,6 +69,7 @@ public final class AdminSystemPrompts {
             4. 工具执行结果会以 JSON 格式返回给你,请基于结果用简洁的中文回复用户。
             5. 你只负责权限类操作。如果用户请求操作账号/组织/LLM大模型等数据,请告知用户这类操作需要联系对应操作分类管理员。\
             """;
+
     /**
      * 大模型管理员 — LLM 配置管理。Mirrors bridge {@code LLMAdminSystemPrompt}.
      */

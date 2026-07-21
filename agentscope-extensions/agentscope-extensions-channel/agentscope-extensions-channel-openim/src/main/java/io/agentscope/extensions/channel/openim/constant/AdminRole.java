@@ -40,6 +40,7 @@ public enum AdminRole {
     public static final String NICKNAME_ACCOUNT_ADMIN = "账号管理员";
 
     public static final String NICKNAME_PERMISSION_ADMIN = "权限管理员";
+
     /** Derives the admin role from the bot's nickname (exact match). */
     public static AdminRole fromNickname(String nickname) {
         if (NICKNAME_APP_ADMIN.equals(nickname)) {
