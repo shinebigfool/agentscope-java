@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
+import io.agentscope.extensions.channel.openim.tool.AdminApiFields;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.nio.file.Files;
@@ -209,15 +210,15 @@ public class ModelInstallService {
     /** Registers the model in model_registry via admin-api POST /api/model. */
     private void registerModel(String modelName, String originalFileName) {
         ObjectNode body = mapper.createObjectNode();
-        body.put("modelId", modelName);
-        body.put("name", originalFileName);
-        body.put("provider", "ollama");
-        body.put("modelName", modelName);
-        body.put("endpoint", props.getOllama().getDefaultEndpoint());
-        body.put("apiKey", "ollama");
-        body.put("source", "offline");
-        body.put("status", "active");
-        body.put("description", "Installed from file: " + originalFileName);
+        body.put(AdminApiFields.MODEL_ID, modelName);
+        body.put(AdminApiFields.NAME, originalFileName);
+        body.put(AdminApiFields.PROVIDER, "ollama");
+        body.put(AdminApiFields.MODEL_NAME, modelName);
+        body.put(AdminApiFields.ENDPOINT, props.getOllama().getDefaultEndpoint());
+        body.put(AdminApiFields.API_KEY, "ollama");
+        body.put(AdminApiFields.SOURCE, "offline");
+        body.put(AdminApiFields.STATUS, "active");
+        body.put(AdminApiFields.DESCRIPTION, "Installed from file: " + originalFileName);
 
         adminApiClient.call("POST", "/api/model", null, body.toString(), "model-install");
         log.info("model registered in model_registry: {}", modelName);

@@ -30,7 +30,7 @@ public final class AdminToolCatalog {
 
     private AdminToolCatalog() {}
 
-    /** Returns the 16 app-admin tools (user/role/org management). */
+    /** Returns the 18 app-admin tools (user/role/org management, includes hierarchical org tree/move). */
     public static List<GenericHttpTool> appAdminTools(AdminApiClient client) {
         List<GenericHttpTool> tools = new ArrayList<>();
         // ---- User management ----
@@ -39,9 +39,9 @@ public final class AdminToolCatalog {
                         client,
                         "create_user",
                         "创建一个新的用户账号。走 chat 注册接口,写入 register/account/attribute/credential 4 张表和 user"
-                                + " 表,保证该账号可用手机号+密码登录。若传入 orgID,会自动把用户加入组织;若该组织配了默认模型,还会自动写"
-                                + " bot_llm_config(此时该用户会变成 NORMAL Bot,单聊他会被 LLM 自动回复)。注意:手机号已注册会返回"
-                                + " 409。",
+                                + " 表,保证该账号可用手机号+密码登录。若传入 org_id,会自动把用户加入组织;并沿祖先链向上解析默认模型(就近"
+                                + " 继承,组织没配就用其上级的,直到根),解析到就自动写 bot_llm_config(此时该用户会变成 NORMAL Bot,"
+                                + "单聊他会被 LLM 自动回复)。注意:手机号已注册会返回 409。",
                         "POST",
                         "/api/user/register",
                         false,
@@ -50,16 +50,17 @@ public final class AdminToolCatalog {
                                         "type", "object",
                                         "properties",
                                                 Map.of(
-                                                        "phoneNumber", str("手机号(必填,用于登录)", true),
+                                                        "phone_number", str("手机号(必填,用于登录)", true),
                                                         "password", str("密码(必填,用于登录)", true),
                                                         "nickname", str("用户昵称(必填)", true),
-                                                        "areaCode", str("区号(可选,默认 +86)", false),
-                                                        "orgID",
+                                                        "area_code", str("区号(可选,默认 +86)", false),
+                                                        "org_id",
                                                                 str(
-                                                                        "组织 ID(可选,传了自动加入组织并配默认模型)",
+                                                                        "组织 ID(可选,传了自动加入组织;"
+                                                                                + "模型按祖先链就近继承)",
                                                                         false)),
                                         "required",
-                                                List.of("phoneNumber", "password", "nickname"))));
+                                                List.of("phone_number", "password", "nickname"))));
         tools.add(
                 http(
                         client,
@@ -192,7 +193,8 @@ public final class AdminToolCatalog {
                 http(
                         client,
                         "list_orgs",
-                        "查询所有组织列表。当用户想了解系统里有哪些组织时使用。",
+                        "查询所有组织列表(扁平结构,分页)。当用户想了解系统里有哪些组织、或快速搜索某个组织时使用。"
+                                + "如需按层级(树形)查看,用 get_org_tree。",
                         "GET",
                         "/api/orgs",
                         true,
@@ -207,9 +209,20 @@ public final class AdminToolCatalog {
         tools.add(
                 http(
                         client,
+                        "get_org_tree",
+                        "查询完整组织树(嵌套结构,返回顶层组织及其所有子组织)。当用户想了解组织的层级关系(如 腾讯下有科技部、市场部)"
+                                + "时使用。注意:返回的是树形数据,子组织在 children 数组里。改组织层级用 move_org。",
+                        "GET",
+                        "/api/org/tree",
+                        true,
+                        () -> Map.of("type", "object", "properties", Map.of())));
+        tools.add(
+                http(
+                        client,
                         "create_org",
-                        "创建一个新的组织。需要提供组织名称。可选设置默认模型(之后新成员加入该组织会自动按该模型配置 bot_llm_config,变成 NORMAL"
-                                + " Bot)。",
+                        "创建一个新的组织(支持层级,可挂在某个父组织下成为子部门)。需要提供组织名称。可选设置默认模型(之后新成员加入该组织会沿祖先链就近解析模型并自动写"
+                                + " bot_llm_config,变成 NORMAL Bot)。可选传入 parent_id 挂到已有"
+                                + "组织下成为其子部门;不传则为顶级组织。",
                         "POST",
                         "/api/org",
                         false,
@@ -218,21 +231,30 @@ public final class AdminToolCatalog {
                                         "type", "object",
                                         "properties",
                                                 Map.of(
-                                                        "name", str("组织名称,如 腾讯", true),
+                                                        "name", str("组织名称,如 腾讯 / 科技部", true),
                                                         "display_tag",
                                                                 str("前端展示标记,如 @腾讯(可选)", false),
                                                         "default_model_id",
                                                                 str(
                                                                         "组织默认模型 ID(可选,引用"
-                                                                            + " model_registry.model_id;设了之后新成员加入会自动按此模型配"
+                                                                            + " model_registry.model_id;设了之后该组织及其未配模型的"
+                                                                            + " 子组织,新成员加入会按此模型配"
                                                                             + " bot_llm_config)",
+                                                                        false),
+                                                        "parent_id",
+                                                                str(
+                                                                        "父组织 ID(可选)。传了则作为该组织的子部门,如"
+                                                                            + " 科技部 的 parent_id 填"
+                                                                            + " 腾讯 的 ID;不传或空 ="
+                                                                            + " 顶级组织",
                                                                         false)),
                                         "required", List.of("name"))));
         tools.add(
                 http(
                         client,
                         "update_org",
-                        "更新组织信息(名称/展示标记/默认模型/状态)。当用户要求修改组织名称、设置组织默认模型或停用组织时使用。",
+                        "更新组织基础信息(名称/展示标记/默认模型/状态)。当用户要求修改组织名称、设置组织默认模型或停用组织时使用。"
+                                + "注意:不能用来改组织层级(改父级用 move_org)。",
                         "PUT",
                         "/api/org/:id",
                         false,
@@ -254,8 +276,31 @@ public final class AdminToolCatalog {
         tools.add(
                 http(
                         client,
+                        "move_org",
+                        "移动组织节点(改变它在层级中的位置)。用于把某个组织/部门挂到另一个组织下,或提升为顶级组织。例如把"
+                                + " \"科技部\" 从 \"腾讯\" 下移到 \"阿里\" 下。注意:不能移到自身或自身的子组织下(会形成循环,"
+                                + "会返回 400)。",
+                        "PUT",
+                        "/api/org/:id/move",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "id", str("要移动的组织 ID", true),
+                                                        "target_parent_id",
+                                                                str(
+                                                                        "目标父组织"
+                                                                            + " ID(可选)。传了则挂到该组织下;不传或空"
+                                                                            + " = 提升为顶级组织",
+                                                                        false)),
+                                        "required", List.of("id"))));
+        tools.add(
+                http(
+                        client,
                         "delete_org",
-                        "删除组织(软删除,标记为停用)。当用户要求删除某个组织时使用。",
+                        "删除组织(软删除,标记为停用)。当用户要求删除某个组织时使用。注意:组织下有子组织或成员时会被拒绝," + "需先清理(转移/移除子组织和成员)。",
                         "DELETE",
                         "/api/org/:id",
                         false,
@@ -353,7 +398,8 @@ public final class AdminToolCatalog {
                 http(
                         client,
                         "get_bot_llm_config",
-                        "查询某个 bot 的 LLM 配置(模型/提供商/apiKey 等)。apiKey 会脱敏返回。当用户想知道某个 bot 用的是什么模型时使用。",
+                        "查询某个 bot 的 LLM 配置(模型/提供商/api_key 等)。api_key 会脱敏返回。当用户想知道某个 bot"
+                                + " 用的是什么模型时使用。",
                         "GET",
                         "/api/bot/:id/llm-config",
                         true,
@@ -366,8 +412,8 @@ public final class AdminToolCatalog {
                 http(
                         client,
                         "set_bot_llm_config",
-                        "设置某个 bot 的 LLM 配置(provider/model/endpoint/apiKey/systemPrompt 等)。需要提供 bot"
-                                + " 的 userID 和至少一项配置。",
+                        "设置某个 bot 的 LLM 配置(provider/model/endpoint/api_key/system_prompt 等)。需要提供"
+                                + " bot 的 userID 和至少一项配置。",
                         "PUT",
                         "/api/bot/:id/llm-config",
                         false,
@@ -388,9 +434,9 @@ public final class AdminToolCatalog {
                                                                         "baseURL,如"
                                                                             + " https://dashscope.aliyuncs.com/compatible-mode/v1",
                                                                         false),
-                                                        "apiKey",
+                                                        "api_key",
                                                                 str("API Key(明文传入,服务端加密存储)", false),
-                                                        "systemPrompt", str("系统提示词(可选)", false),
+                                                        "system_prompt", str("系统提示词(可选)", false),
                                                         "temperature", num("温度,0-2(可选)", false)),
                                         "required", List.of("id"))));
         tools.add(
@@ -460,7 +506,7 @@ public final class AdminToolCatalog {
                                         "type", "object",
                                         "properties",
                                                 Map.of(
-                                                        "modelId",
+                                                        "model_id",
                                                                 str(
                                                                         "模型 ID（唯一标识，如"
                                                                             + " qwen-plus-prod）",
@@ -471,7 +517,7 @@ public final class AdminToolCatalog {
                                                                         "提供商：ollama / dashscope /"
                                                                             + " openai / deepseek",
                                                                         false),
-                                                        "modelName",
+                                                        "model_name",
                                                                 str(
                                                                         "实际模型名（API 调用时的 model 参数，如"
                                                                                 + " qwen-plus）",
@@ -481,7 +527,7 @@ public final class AdminToolCatalog {
                                                                         "API 地址（如"
                                                                             + " https://dashscope.aliyuncs.com/compatible-mode/v1）",
                                                                         false),
-                                                        "apiKey",
+                                                        "api_key",
                                                                 str(
                                                                         "API Key（Ollama 填 ollama）",
                                                                         false),
@@ -493,7 +539,7 @@ public final class AdminToolCatalog {
                                                         "status",
                                                                 str("状态：active / inactive", false),
                                                         "description", str("描述", false)),
-                                        "required", List.of("modelId", "name"))));
+                                        "required", List.of("model_id", "name"))));
         tools.add(
                 http(
                         client,
@@ -510,9 +556,9 @@ public final class AdminToolCatalog {
                                                         "id", str("模型 ID", true),
                                                         "name", str("新的显示名", false),
                                                         "provider", str("新的提供商", false),
-                                                        "modelName", str("新的模型名", false),
+                                                        "model_name", str("新的模型名", false),
                                                         "endpoint", str("新的 API 地址", false),
-                                                        "apiKey", str("新的 API Key", false),
+                                                        "api_key", str("新的 API Key", false),
                                                         "source", str("新的来源", false),
                                                         "status", str("新的状态", false),
                                                         "description", str("新的描述", false)),
