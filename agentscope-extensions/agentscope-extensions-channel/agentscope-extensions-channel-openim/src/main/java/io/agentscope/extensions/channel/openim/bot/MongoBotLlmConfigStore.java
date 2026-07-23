@@ -70,9 +70,7 @@ public class MongoBotLlmConfigStore {
                             doc.getString(FIELD_ENDPOINT),
                             doc.getString(FIELD_API_KEY),
                             doc.getString(FIELD_SYSTEM_PROMPT),
-                            doc.getDouble(FIELD_TEMPERATURE) != null
-                                    ? doc.getDouble(FIELD_TEMPERATURE)
-                                    : 0.0);
+                            readTemperature(doc));
             result.put(botId, cfg);
         }
         return result;
@@ -87,4 +85,20 @@ public class MongoBotLlmConfigStore {
             String apiKey,
             String systemPrompt,
             double temperature) {}
+
+    /**
+     * Reads the {@code temperature} field tolerantly. Mongo may store it as int32 (e.g. Go's zero
+     * value 0), int64, or double depending on who wrote it. {@link Document#getDouble} throws
+     * ClassCastException on non-double BSON types, so we read by Object and convert.
+     */
+    private static double readTemperature(Document doc) {
+        Object val = doc.get(FIELD_TEMPERATURE);
+        if (val == null) {
+            return 0.0;
+        }
+        if (val instanceof Number n) {
+            return n.doubleValue();
+        }
+        return 0.0;
+    }
 }

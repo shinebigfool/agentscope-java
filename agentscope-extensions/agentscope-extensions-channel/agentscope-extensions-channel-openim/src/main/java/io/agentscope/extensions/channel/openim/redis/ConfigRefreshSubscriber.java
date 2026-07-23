@@ -15,6 +15,8 @@
  */
 package io.agentscope.extensions.channel.openim.redis;
 
+import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.lettuce.core.RedisClient;
@@ -44,6 +46,10 @@ public class ConfigRefreshSubscriber {
     private final RedisClient redisClient;
     private final BotDirectory botDirectory;
     private final BotLlmConfigStore llmConfigStore;
+    // Optional — only present when admin-api is configured (AgentBindingStore is conditional).
+    private AgentBindingStore agentBindingStore;
+    // Optional — same condition as agentBindingStore (AgentConfigStore is conditional).
+    private AgentConfigStore agentConfigStore;
 
     private volatile StatefulRedisPubSubConnection<String, String> pubSubConn;
 
@@ -52,6 +58,23 @@ public class ConfigRefreshSubscriber {
         this.redisClient = redisClient;
         this.botDirectory = botDirectory;
         this.llmConfigStore = llmConfigStore;
+    }
+
+    /**
+     * Optionally attaches the agent-binding store so its cache is also invalidated on a refresh
+     * signal. Called by the auto-config only when {@link AgentBindingStore} exists (admin-api
+     * configured); otherwise binding lookup isn't enabled and this is never called.
+     */
+    public void setAgentBindingStore(AgentBindingStore agentBindingStore) {
+        this.agentBindingStore = agentBindingStore;
+    }
+
+    /**
+     * Optionally attaches the agent-config store so its cache is also invalidated on a refresh
+     * signal. Same conditional as {@link #setAgentBindingStore}.
+     */
+    public void setAgentConfigStore(AgentConfigStore agentConfigStore) {
+        this.agentConfigStore = agentConfigStore;
     }
 
     /** Starts listening on the refresh channel. Idempotent. */
@@ -81,7 +104,7 @@ public class ConfigRefreshSubscriber {
         }
     }
 
-    /** Refreshes both stores; a failure in one does not block the other. */
+    /** Refreshes all attached stores; a failure in one does not block the others. */
     private void refreshAll() {
         try {
             botDirectory.refresh();
@@ -92,6 +115,20 @@ public class ConfigRefreshSubscriber {
             llmConfigStore.refresh();
         } catch (Exception e) {
             log.warn("bot llm config refresh failed (pub/sub): {}", e.getMessage());
+        }
+        if (agentBindingStore != null) {
+            try {
+                agentBindingStore.invalidateAll();
+            } catch (Exception e) {
+                log.warn("agent binding cache invalidate failed (pub/sub): {}", e.getMessage());
+            }
+        }
+        if (agentConfigStore != null) {
+            try {
+                agentConfigStore.invalidateAll();
+            } catch (Exception e) {
+                log.warn("agent config cache invalidate failed (pub/sub): {}", e.getMessage());
+            }
         }
     }
 }

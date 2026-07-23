@@ -15,8 +15,11 @@
  */
 package io.agentscope.extensions.channel.openim;
 
+import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
@@ -56,6 +59,14 @@ public class OpenImChannelIntegrator {
     private final ModelInstallService modelInstallService;
     private final RedisStreamInbox inbox;
     private final IdempotencyGuard idempotency;
+    // Optional — only set when admin-api is configured (enables (recvID,sendID) binding lookup).
+    private final AgentBindingStore agentBindingStore;
+    // Optional — agent-config lookup (persona + llm_config reference). null when admin-api is
+    // unconfigured; a binding hit then can't resolve a config and falls through to legacy.
+    private final AgentConfigStore agentConfigStore;
+    // Needed by dispatchByConfig to resolve an agent_config's llm_config_id for model credentials.
+    // In practice always wired (BotLlmClient depends on it), but kept nullable for symmetry.
+    private final BotLlmConfigStore botLlmConfigStore;
     private OpenImInboxConsumer consumer;
 
     public OpenImChannelIntegrator(
@@ -66,6 +77,52 @@ public class OpenImChannelIntegrator {
             ModelInstallService modelInstallService,
             RedisStreamInbox inbox,
             IdempotencyGuard idempotency) {
+        this(
+                props,
+                adminClient,
+                botLlmClient,
+                botDirectory,
+                modelInstallService,
+                inbox,
+                idempotency,
+                null,
+                null,
+                null);
+    }
+
+    public OpenImChannelIntegrator(
+            OpenImChannelProperties props,
+            OpenImServerClient adminClient,
+            BotLlmClient botLlmClient,
+            BotDirectory botDirectory,
+            ModelInstallService modelInstallService,
+            RedisStreamInbox inbox,
+            IdempotencyGuard idempotency,
+            AgentBindingStore agentBindingStore) {
+        this(
+                props,
+                adminClient,
+                botLlmClient,
+                botDirectory,
+                modelInstallService,
+                inbox,
+                idempotency,
+                agentBindingStore,
+                null,
+                null);
+    }
+
+    public OpenImChannelIntegrator(
+            OpenImChannelProperties props,
+            OpenImServerClient adminClient,
+            BotLlmClient botLlmClient,
+            BotDirectory botDirectory,
+            ModelInstallService modelInstallService,
+            RedisStreamInbox inbox,
+            IdempotencyGuard idempotency,
+            AgentBindingStore agentBindingStore,
+            AgentConfigStore agentConfigStore,
+            BotLlmConfigStore botLlmConfigStore) {
         this.props = props;
         this.adminClient = adminClient;
         this.botLlmClient = botLlmClient;
@@ -73,6 +130,9 @@ public class OpenImChannelIntegrator {
         this.modelInstallService = modelInstallService;
         this.inbox = inbox;
         this.idempotency = idempotency;
+        this.agentBindingStore = agentBindingStore;
+        this.agentConfigStore = agentConfigStore;
+        this.botLlmConfigStore = botLlmConfigStore;
     }
 
     /**
@@ -96,7 +156,10 @@ public class OpenImChannelIntegrator {
                         botLlmClient,
                         botDirectory,
                         modelInstallService,
-                        props.getDefaultBotNickname());
+                        props.getDefaultBotNickname(),
+                        agentBindingStore,
+                        agentConfigStore,
+                        botLlmConfigStore);
         channel.init(gateway);
 
         if (channelManager != null) {

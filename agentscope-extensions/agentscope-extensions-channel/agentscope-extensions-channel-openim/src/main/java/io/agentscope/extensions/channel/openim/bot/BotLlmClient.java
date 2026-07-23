@@ -40,8 +40,18 @@ import org.slf4j.LoggerFactory;
  * into a SPI model id ({@code "<provider>:<model>"}); {@code apiKey} / {@code endpoint} flow through
  * {@link ModelCreationContext}. Uses the bot's own model/apiKey/systemPrompt. No memory, no tools.
  *
- * <p>Model instances are cached per bot and invalidated when the {@link BotLlmConfigStore} version
- * bumps (i.e. a refresh detected config changes).
+ * <p>Model instances are cached per <em>credential fingerprint</em> (provider + endpoint + model +
+ * key) and invalidated when the {@link BotLlmConfigStore} version bumps (i.e. a refresh detected
+ * config changes). The same llm_config referenced by multiple agent bindings shares one cached
+ * Model instance.
+ *
+ * <p>Two entry points share the model-resolution logic:
+ *
+ * <ul>
+ *   <li>{@link #reply(String, String)} — normal-bot path, uses the bot's own {@code system_prompt}.
+ *   <li>{@link #chat(MongoBotLlmConfigStore.BotLlmConfig, String, String)} — agent-config path
+ *       (dispatchByConfig), takes the system prompt as a parameter (the agent_config persona).
+ * </ul>
  */
 public class BotLlmClient {
 
@@ -49,7 +59,7 @@ public class BotLlmClient {
 
     private final BotLlmConfigStore configStore;
 
-    /** Cache key → Model. Keyed by config fingerprint (botId + provider + endpoint + model + key). */
+    /** Cache key → Model. Keyed by credential fingerprint (provider + endpoint + model + key). */
     private final Map<String, Model> modelCache = new ConcurrentHashMap<>();
 
     // Initialized to the store's version at construction time so the first call doesn't
@@ -62,7 +72,8 @@ public class BotLlmClient {
     }
 
     /**
-     * Calls the bot's configured LLM for a single-turn reply.
+     * Calls the bot's configured LLM for a single-turn reply, using the bot's own {@code
+     * system_prompt} from its bot_llm_config.
      *
      * @param botId the normal bot's userId
      * @param question the user's text
@@ -75,10 +86,26 @@ public class BotLlmClient {
             log.warn("no llm config for normal bot {}; skipping reply", botId);
             return null;
         }
-        Model model = getOrCreateModel(botId, cfg);
+        return chat(cfg, cfg.systemPrompt(), question);
+    }
+
+    /**
+     * Single-turn LLM reply with an explicit system prompt. Used by {@code dispatchByConfig} to
+     * apply an agent_config persona on top of a referenced bot_llm_config's model credentials.
+     * Model resolution/caching is shared with {@link #reply(String, String)}.
+     *
+     * @param cfg the model credentials (provider/model/endpoint/apiKey) — typically looked up via
+     *     {@code BotLlmConfigStore.getConfig(agentConfig.llmConfigId())}
+     * @param systemPrompt the persona/system prompt (from agent_config); null/empty omits it
+     * @param question the user's text
+     * @return the LLM's reply text, or {@code null} if the call produced no text
+     */
+    public String chat(
+            MongoBotLlmConfigStore.BotLlmConfig cfg, String systemPrompt, String question) {
+        Model model = getOrCreateModel(cfg);
         List<Msg> messages = new ArrayList<>(2);
-        if (cfg.systemPrompt() != null && !cfg.systemPrompt().isEmpty()) {
-            messages.add(new SystemMessage(cfg.systemPrompt()));
+        if (systemPrompt != null && !systemPrompt.isEmpty()) {
+            messages.add(new SystemMessage(systemPrompt));
         }
         messages.add(new UserMessage(question));
         ChatResponse resp = model.stream(messages, null, null).blockLast();
@@ -88,9 +115,9 @@ public class BotLlmClient {
         return extractText(resp.getContent());
     }
 
-    private Model getOrCreateModel(String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
+    private Model getOrCreateModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
         invalidateIfStale();
-        String key = fingerprint(botId, cfg);
+        String key = fingerprint(cfg);
         return modelCache.computeIfAbsent(key, k -> buildModel(cfg));
     }
 
@@ -182,16 +209,8 @@ public class BotLlmClient {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static String fingerprint(String botId, MongoBotLlmConfigStore.BotLlmConfig cfg) {
-        return botId
-                + "|"
-                + cfg.provider()
-                + "|"
-                + cfg.endpoint()
-                + "|"
-                + cfg.model()
-                + "|"
-                + cfg.apiKey();
+    private static String fingerprint(MongoBotLlmConfigStore.BotLlmConfig cfg) {
+        return cfg.provider() + "|" + cfg.endpoint() + "|" + cfg.model() + "|" + cfg.apiKey();
     }
 
     private static String extractText(List<ContentBlock> content) {

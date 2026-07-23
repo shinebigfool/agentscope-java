@@ -25,8 +25,11 @@ import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.channel.openim.OpenImChannelIntegrator;
+import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
@@ -336,7 +339,10 @@ public class BuilderConfig {
             OpenImServerClient adminClient,
             BotLlmClient botLlmClient,
             BotDirectory botDirectory,
+            BotLlmConfigStore botLlmConfigStore,
             @Autowired(required = false) ModelInstallService modelInstallService,
+            @Autowired(required = false) AgentBindingStore agentBindingStore,
+            @Autowired(required = false) AgentConfigStore agentConfigStore,
             RedisStreamInbox inbox,
             IdempotencyGuard idempotency) {
         OpenImChannelIntegrator integrator =
@@ -347,7 +353,10 @@ public class BuilderConfig {
                         botDirectory,
                         modelInstallService,
                         inbox,
-                        idempotency);
+                        idempotency,
+                        agentBindingStore,
+                        agentConfigStore,
+                        botLlmConfigStore);
         integrator.integrate(bootstrap.gateway(), bootstrap.channelManager());
         return integrator;
     }

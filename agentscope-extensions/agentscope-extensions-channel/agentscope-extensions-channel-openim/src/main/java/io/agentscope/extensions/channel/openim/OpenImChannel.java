@@ -17,8 +17,14 @@ package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.extensions.channel.openim.bot.AgentBinding;
+import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.bot.AgentConfig;
+import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
+import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
@@ -32,6 +38,7 @@ import io.agentscope.harness.agent.gateway.channel.OutboundAddress;
 import io.agentscope.harness.agent.gateway.channel.RouteResult;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -63,6 +70,15 @@ public class OpenImChannel implements Channel {
     private final BotDirectory botDirectory;
     private final ModelInstallService modelInstallService;
     private final String defaultBotNickname;
+    // Optional — agent-binding lookup by (recvID, sendID). null when admin-api is unconfigured;
+    // dispatch then runs in pure legacy NORMAL/SUPER mode (秘书子系统 C1+A1 skeleton).
+    private final AgentBindingStore agentBindingStore;
+    // Optional — agent-config lookup (persona + llm_config reference). null when admin-api is
+    // unconfigured; a binding hit then can't resolve a config and falls through to legacy.
+    private final AgentConfigStore agentConfigStore;
+    // The store behind BotLlmClient — needed by dispatchByConfig to resolve an agent_config's
+    // llm_config_id (→ bot_llm_config) for model credentials. Nullable for the same reason.
+    private final BotLlmConfigStore botLlmConfigStore;
 
     private volatile Gateway gateway;
 
@@ -74,6 +90,52 @@ public class OpenImChannel implements Channel {
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             String defaultBotNickname) {
+        this(
+                channelId,
+                config,
+                adminClient,
+                botLlmClient,
+                botDirectory,
+                modelInstallService,
+                defaultBotNickname,
+                null,
+                null,
+                null);
+    }
+
+    public OpenImChannel(
+            String channelId,
+            ChannelConfig config,
+            OpenImServerClient adminClient,
+            BotLlmClient botLlmClient,
+            BotDirectory botDirectory,
+            ModelInstallService modelInstallService,
+            String defaultBotNickname,
+            AgentBindingStore agentBindingStore) {
+        this(
+                channelId,
+                config,
+                adminClient,
+                botLlmClient,
+                botDirectory,
+                modelInstallService,
+                defaultBotNickname,
+                agentBindingStore,
+                null,
+                null);
+    }
+
+    public OpenImChannel(
+            String channelId,
+            ChannelConfig config,
+            OpenImServerClient adminClient,
+            BotLlmClient botLlmClient,
+            BotDirectory botDirectory,
+            ModelInstallService modelInstallService,
+            String defaultBotNickname,
+            AgentBindingStore agentBindingStore,
+            AgentConfigStore agentConfigStore,
+            BotLlmConfigStore botLlmConfigStore) {
         this.channelId = Objects.requireNonNull(channelId, "channelId");
         this.config = Objects.requireNonNull(config, "config");
         this.router = new ChannelRouter(config.defaultAgentId());
@@ -82,6 +144,9 @@ public class OpenImChannel implements Channel {
         this.botDirectory = botDirectory; // for resolving bot nickname on reply
         this.modelInstallService = modelInstallService; // nullable — disabled if no Ollama
         this.defaultBotNickname = defaultBotNickname != null ? defaultBotNickname : "AgentScope";
+        this.agentBindingStore = agentBindingStore; // nullable — admin-api unconfigured
+        this.agentConfigStore = agentConfigStore; // nullable — admin-api unconfigured
+        this.botLlmConfigStore = botLlmConfigStore; // nullable — but always wired in practice
     }
 
     @Override
@@ -133,10 +198,36 @@ public class OpenImChannel implements Channel {
         if (task.getQuestion().startsWith("__INSTALL_MODEL__:")) {
             // Special task: install offline model from file message
             text = dispatchModelInstall(task);
-        } else if (task.isSuperBot()) {
-            text = dispatchViaGateway(task);
         } else {
-            text = dispatchViaLlm(task);
+            // Agent binding (秘书子系统 C1+A2 resolve, C2+A3 execute): resolve the (recvID, sendID)
+            // composite key for single-chat tasks. On a hit, try to execute via the referenced
+            // agent_config (persona + model). If the binding/config/llm_config is missing or
+            // disabled, dispatchByConfig returns null and we fall through to the legacy
+            // SUPER/NORMAL split — existing behavior is fully preserved (zero regression).
+            text = null;
+            if (agentBindingStore != null && agentConfigStore != null && task.isSingleChat()) {
+                AgentBinding binding =
+                        agentBindingStore.resolve(task.getBotUserId(), task.getAskUserId());
+                if (binding != null) {
+                    log.info(
+                            "agent binding hit; task={} op={} binding={} recv={} send={} config={}",
+                            task.getTaskId(),
+                            task.getOperationId(),
+                            binding.bindingId(),
+                            task.getBotUserId(),
+                            task.getAskUserId(),
+                            binding.agentConfigId());
+                    text = dispatchByConfig(task, binding);
+                }
+            }
+            if (text == null) {
+                // No binding, no config, or config missing — legacy split.
+                if (task.isSuperBot()) {
+                    text = dispatchViaGateway(task);
+                } else {
+                    text = dispatchViaLlm(task);
+                }
+            }
         }
 
         if (text == null || text.isEmpty()) {
@@ -185,6 +276,57 @@ public class OpenImChannel implements Channel {
                 task.getOperationId(),
                 task.getBotUserId());
         return botLlmClient.reply(task.getBotUserId(), task.getQuestion());
+    }
+
+    /**
+     * Agent-config path (秘书子系统 A3): executes a binding by resolving its {@link AgentConfig}
+     * (persona) and the referenced bot_llm_config (model credentials), then does a single-turn LLM
+     * reply. This is the minimum executable version — no memory, no tools, no delegation policy
+     * (those land in later rounds: B1/C3/D).
+     *
+     * <p>Fall-through contract: returns {@code null} when the dispatch cannot be performed (config
+     * missing/disabled, referenced llm_config missing, or BotLlmClient absent). The caller then
+     * falls back to the legacy SUPER/NORMAL split, so a half-configured binding never breaks
+     * dispatch.
+     *
+     * @return the reply text, or {@code null} to fall through to legacy dispatch
+     */
+    private String dispatchByConfig(OpenImTask task, AgentBinding binding) {
+        if (botLlmClient == null || botLlmConfigStore == null) {
+            // Can't execute a config without the LLM client/credentials store — fall through.
+            return null;
+        }
+        AgentConfig ac = agentConfigStore.getConfig(binding.agentConfigId());
+        if (ac == null) {
+            // Config not found or disabled (AgentConfigStore already filtered disabled) — fall
+            // through so the message still gets a legacy reply instead of being dropped.
+            log.info(
+                    "agent binding hit but config missing/disabled; fall through; task={}"
+                            + " binding={} config={}",
+                    task.getTaskId(),
+                    binding.bindingId(),
+                    binding.agentConfigId());
+            return null;
+        }
+        // llm_config_id references bot_llm_config.bot_id — resolve the model credentials.
+        Optional<MongoBotLlmConfigStore.BotLlmConfig> cfgOpt =
+                botLlmConfigStore.getConfig(ac.llmConfigId());
+        if (cfgOpt.isEmpty()) {
+            log.warn(
+                    "agent config {} references missing llm_config {}; fall through; task={}",
+                    ac.configId(),
+                    ac.llmConfigId(),
+                    task.getTaskId());
+            return null;
+        }
+        log.info(
+                "dispatching by agent config; task={} op={} binding={} config={} llm_config={}",
+                task.getTaskId(),
+                task.getOperationId(),
+                binding.bindingId(),
+                ac.configId(),
+                ac.llmConfigId());
+        return botLlmClient.chat(cfgOpt.get(), ac.personaPrompt(), task.getQuestion());
     }
 
     /**

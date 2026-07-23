@@ -17,6 +17,8 @@ package io.agentscope.extensions.channel.openim.config;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
 import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
@@ -177,19 +179,60 @@ public class OpenImChannelAutoConfiguration {
     }
 
     /**
+     * Agent-binding resolver for the {@code (recvID, sendID)} composite key (秘书子系统 C1+A1). Only
+     * created when admin-api is configured — otherwise {@code OpenImChannel} runs without binding
+     * lookup (pure legacy NORMAL/SUPER dispatch), same as before this feature.
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(AdminApiClient.class)
+    public AgentBindingStore openimAgentBindingStore(AdminApiClient adminApiClient) {
+        log.info("agent binding store ready (admin-api backed, cached in-process)");
+        return new AgentBindingStore(adminApiClient);
+    }
+
+    /**
+     * Agent-config lookup (persona + llm_config reference) for {@code dispatchByConfig} (秘书子系统
+     * C2+A3). Only created when admin-api is configured; otherwise binding hits fall through to
+     * legacy dispatch.
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(AdminApiClient.class)
+    public AgentConfigStore openimAgentConfigStore(AdminApiClient adminApiClient) {
+        log.info("agent config store ready (admin-api backed, cached in-process)");
+        return new AgentConfigStore(adminApiClient);
+    }
+
+    /**
      * Subscribes to the {@code openim:bridge:config-refresh} Pub/Sub channel so that bot directory
      * + llm config changes made via admin-api are picked up instantly (sub-second), instead of
-     * waiting up to 5 minutes for the polling fallback.
+     * waiting up to 5 minutes for the polling fallback. When {@link AgentBindingStore} / {@link
+     * AgentConfigStore} are present (admin-api configured), their caches are invalidated on the same
+     * signal.
      */
     @Bean(destroyMethod = "stop")
     public ConfigRefreshSubscriber openimConfigRefreshSubscriber(
-            RedisClient redisClient, BotDirectory botDirectory, BotLlmConfigStore llmConfigStore) {
+            RedisClient redisClient,
+            BotDirectory botDirectory,
+            BotLlmConfigStore llmConfigStore,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+                    AgentBindingStore agentBindingStore,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+                    AgentConfigStore agentConfigStore) {
         ConfigRefreshSubscriber subscriber =
                 new ConfigRefreshSubscriber(redisClient, botDirectory, llmConfigStore);
+        if (agentBindingStore != null) {
+            subscriber.setAgentBindingStore(agentBindingStore);
+        }
+        if (agentConfigStore != null) {
+            subscriber.setAgentConfigStore(agentConfigStore);
+        }
         subscriber.start();
         log.info(
-                "config refresh subscriber started on channel '{}'",
-                ConfigRefreshSubscriber.REFRESH_CHANNEL);
+                "config refresh subscriber started on channel '{}' (bindingCache={} "
+                        + "configCache={})",
+                ConfigRefreshSubscriber.REFRESH_CHANNEL,
+                agentBindingStore != null,
+                agentConfigStore != null);
         return subscriber;
     }
 
