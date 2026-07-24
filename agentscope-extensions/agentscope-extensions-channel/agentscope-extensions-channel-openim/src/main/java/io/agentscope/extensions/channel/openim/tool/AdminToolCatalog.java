@@ -580,7 +580,7 @@ public final class AdminToolCatalog {
     }
 
     /**
-     * Schedule & Todo tools (秘书子系统 C5). These let the secretary agent manage schedules and
+     * Schedule and Todo tools (秘书子系统 C5). These let the secretary agent manage schedules and
      * todos for the user it's chatting with. The {@code owner_user_id} is passed by the LLM based
      * on the conversation context (the secretary knows who it's talking to).
      */
