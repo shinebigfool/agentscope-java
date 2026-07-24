@@ -579,12 +579,117 @@ public final class AdminToolCatalog {
         return tools;
     }
 
-    /** Returns all admin tools (app-admin + llm-admin + model-registry). */
+    /**
+     * Schedule & Todo tools (秘书子系统 C5). These let the secretary agent manage schedules and
+     * todos for the user it's chatting with. The {@code owner_user_id} is passed by the LLM based
+     * on the conversation context (the secretary knows who it's talking to).
+     */
+    public static List<GenericHttpTool> scheduleTodoTools(AdminApiClient client) {
+        List<GenericHttpTool> tools = new ArrayList<>();
+        // ---- Schedule ----
+        tools.add(
+                http(
+                        client,
+                        "create_schedule",
+                        "为用户创建一条日程(会议/行程/约会)。秘书帮用户安排日程时调用。",
+                        "POST",
+                        "/api/schedule",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "owner_user_id",
+                                                                str(
+                                                                        "日程所属用户的ID(当前聊天用户的userID)",
+                                                                        true),
+                                                        "title", str("日程标题(如:项目评审会议)", true),
+                                                        "start_time",
+                                                                str(
+                                                                        "开始时间,RFC3339格式(如:2026-07-24T15:00:00+08:00)",
+                                                                        true),
+                                                        "end_time",
+                                                                str("结束时间,RFC3339格式(可选)", false),
+                                                        "location", str("地点(如:会议室A)(可选)", false)),
+                                        "required",
+                                                List.of("owner_user_id", "title", "start_time"))));
+        tools.add(
+                http(
+                        client,
+                        "list_schedules",
+                        "查询用户的日程列表。用户问'我有什么安排/日程/会议'时调用。",
+                        "GET",
+                        "/api/schedule",
+                        true,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "owner_user_id", str("要查询的用户ID", true),
+                                                        "from", str("起始时间RFC3339(可选,默认不限制)", false),
+                                                        "to", str("结束时间RFC3339(可选,默认不限制)", false)),
+                                        "required", List.of("owner_user_id"))));
+        // ---- Todo ----
+        tools.add(
+                http(
+                        client,
+                        "create_todo",
+                        "为用户创建一条待办事项。秘书帮用户记下要做的事时调用。",
+                        "POST",
+                        "/api/todo",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "owner_user_id", str("待办所属用户的ID", true),
+                                                        "content", str("待办内容(如:发送Q3预算表)", true)),
+                                        "required", List.of("owner_user_id", "content"))));
+        tools.add(
+                http(
+                        client,
+                        "list_todos",
+                        "查询用户的待办列表。用户问'我有什么待办/要做什么'时调用。",
+                        "GET",
+                        "/api/todo",
+                        true,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties",
+                                                Map.of(
+                                                        "owner_user_id", str("要查询的用户ID", true),
+                                                        "status",
+                                                                str(
+                                                                        "状态过滤:pending(待办)/done(已完成),默认pending",
+                                                                        false)),
+                                        "required", List.of("owner_user_id"))));
+        tools.add(
+                http(
+                        client,
+                        "complete_todo",
+                        "标记一条待办为已完成。用户说'完成了xxx'/'做完了xxx'时调用。",
+                        "PUT",
+                        "/api/todo/:id/complete",
+                        false,
+                        () ->
+                                Map.of(
+                                        "type", "object",
+                                        "properties", Map.of("id", str("待办ID", true)),
+                                        "required", List.of("id"))));
+        return tools;
+    }
+
+    /** Returns all admin tools (app-admin + llm-admin + model-registry + schedule-todo). */
     public static List<GenericHttpTool> allAdminTools(AdminApiClient client) {
         List<GenericHttpTool> all = new ArrayList<>();
         all.addAll(appAdminTools(client));
         all.addAll(llmAdminTools(client));
         all.addAll(modelRegistryTools(client));
+        all.addAll(scheduleTodoTools(client));
         return all;
     }
 

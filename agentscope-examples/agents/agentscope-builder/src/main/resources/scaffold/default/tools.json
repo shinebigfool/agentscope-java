@@ -32,7 +32,14 @@
     "create_model",
     "update_model",
     "delete_model",
-    "install_model"
+    "install_model",
+    "list_conversations",
+    "read_conversation",
+    "create_schedule",
+    "list_schedules",
+    "create_todo",
+    "list_todos",
+    "complete_todo"
   ],
   "deny": []
 }

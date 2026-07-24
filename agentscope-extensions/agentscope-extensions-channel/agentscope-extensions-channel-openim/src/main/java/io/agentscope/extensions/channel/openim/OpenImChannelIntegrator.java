@@ -15,6 +15,7 @@
  */
 package io.agentscope.extensions.channel.openim;
 
+import io.agentscope.extensions.channel.common.BotLoopGuard;
 import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
@@ -161,6 +162,9 @@ public class OpenImChannelIntegrator {
                         agentConfigStore,
                         botLlmConfigStore);
         channel.init(gateway);
+        // Per-peer loop guard (same BotLoopGuard used by DingTalk/Feishu). Prevents bot-to-bot
+        // reply loops via sliding-window throttle (default: 20 events / 60s, then 60s cooldown).
+        channel.setBotLoopGuard(new BotLoopGuard());
 
         if (channelManager != null) {
             channelManager.register(channel);

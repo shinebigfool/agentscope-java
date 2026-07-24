@@ -17,6 +17,7 @@ package io.agentscope.extensions.channel.openim.webhook;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
 import java.io.IOException;
@@ -95,6 +96,21 @@ public class OpenImServerClient {
      */
     public void sendTextMsg(
             String sendId, String senderNickname, String recvId, String text, String operationId) {
+        sendTextMsg(sendId, senderNickname, recvId, text, operationId, null);
+    }
+
+    /**
+     * Sends a text message to a single-chat peer with an extension (ex) field.
+     *
+     * @param ex the extension JSON string (e.g. {@code {"auto_reply":true}}). Null/empty = no ex.
+     */
+    public void sendTextMsg(
+            String sendId,
+            String senderNickname,
+            String recvId,
+            String text,
+            String operationId,
+            String ex) {
         sendWithRetry(
                 sendId,
                 senderNickname,
@@ -102,7 +118,8 @@ public class OpenImServerClient {
                 "",
                 text,
                 OpenImConstants.SESSION_TYPE_SINGLE,
-                operationId);
+                operationId,
+                ex);
     }
 
     /**
@@ -123,7 +140,8 @@ public class OpenImServerClient {
                 groupId,
                 text,
                 OpenImConstants.SESSION_TYPE_GROUP,
-                operationId);
+                operationId,
+                null);
     }
 
     /**
@@ -149,6 +167,120 @@ public class OpenImServerClient {
                     post(apiUrl + "/msg/mark_conversation_as_read", body, token, operationId);
                 },
                 operationId);
+    }
+
+    // ------------------------------------------------------------------
+    // PULL APIs — cross-conversation read for secretary agent (D1)
+    // ------------------------------------------------------------------
+
+    /**
+     * Gets a user token for the given userId, using the admin token for authentication. This is
+     * needed because OpenIM conversation/message APIs require a user-scoped token (not the admin
+     * token), as they resolve the caller identity from the token.
+     *
+     * @param userId the target user
+     * @param operationId tracing id
+     * @return the user token string, or null on failure
+     */
+    public String getUserTokenForPull(String userId, String operationId) {
+        String opId = ensureOperationId(operationId, "openim-user-token");
+        final String[] tokenHolder = new String[1];
+        doWithToken(
+                adminToken -> {
+                    ObjectNode body = mapper.createObjectNode();
+                    body.put("userID", userId);
+                    body.put("secret", secret);
+                    body.put("platform", 1);
+                    JsonNode resp = post(apiUrl + "/auth/get_user_token", body, adminToken, opId);
+                    if (resp != null && resp.get("errCode").asInt() == 0) {
+                        tokenHolder[0] = resp.get("data").get("token").asText();
+                    }
+                },
+                opId);
+        return tokenHolder[0];
+    }
+
+    /**
+     * Lists a user's conversations (cross-conversation access for the secretary). Uses a user token
+     * (not admin token) because OpenIM conversation APIs resolve caller identity from the token.
+     *
+     * @param userId the user whose conversations to list
+     * @param operationId tracing id
+     * @return JSON response from OpenIM {@code /conversation/get_sorted_conversation_list}
+     */
+    public JsonNode listConversations(String userId, String operationId) {
+        String opId = ensureOperationId(operationId, "openim-list-conv");
+        // Get user token (conversation API needs user-scoped auth, not admin)
+        String userToken = getUserTokenForPull(userId, opId);
+        if (userToken == null) {
+            log.warn("listConversations: failed to get user token for userId={}", userId);
+            return mapper.createObjectNode()
+                    .put("errCode", -1)
+                    .put("errMsg", "无法获取用户token，可能用户不存在");
+        }
+        log.info("listConversations: got user token for userId={}", userId);
+        ObjectNode body = mapper.createObjectNode();
+        body.put("userID", userId);
+        body.put(
+                "pagination", mapper.createObjectNode().put("pageNumber", 1).put("showNumber", 20));
+        JsonNode resp =
+                post(apiUrl + "/conversation/get_sorted_conversation_list", body, userToken, opId);
+        log.info(
+                "listConversations: userId={} errCode={} conversationTotal={}",
+                userId,
+                resp != null ? resp.path("errCode").asInt(-99) : -99,
+                resp != null ? resp.path("data").path("conversationTotal").asInt(-1) : -1);
+        return resp;
+    }
+
+    /**
+     * Pulls recent messages from a conversation by seq range. Uses a user token for the same reason
+     * as {@link #listConversations}.
+     *
+     * @param userId the user whose conversation to read
+     * @param conversationId the conversation to pull from (e.g. "si_userA_userB")
+     * @param operationId tracing id
+     * @return JSON response containing message list
+     */
+    public JsonNode pullConversationMessages(
+            String userId, String conversationId, String operationId) {
+        String opId = ensureOperationId(operationId, "openim-pull-msg");
+        String userToken = getUserTokenForPull(userId, opId);
+        if (userToken == null) {
+            return mapper.createObjectNode()
+                    .put("errCode", -1)
+                    .put("errMsg", "无法获取用户token，可能用户不存在");
+        }
+        // Step 1: get max seq for this conversation
+        ObjectNode seqBody = mapper.createObjectNode();
+        seqBody.put("userID", userId);
+        JsonNode seqResp =
+                post(
+                        apiUrl + "/msg/get_conversations_has_read_and_max_seq",
+                        seqBody,
+                        userToken,
+                        opId);
+        // OpenIM returns seq info under data.seqs (NOT data.msgRange)
+        JsonNode seqMap =
+                seqResp != null && seqResp.has("data") ? seqResp.get("data").get("seqs") : null;
+        if (seqMap == null || !seqMap.has(conversationId)) {
+            return mapper.createObjectNode()
+                    .put("errCode", 0)
+                    .set("data", mapper.createArrayNode());
+        }
+        long maxSeq = seqMap.get(conversationId).get("maxSeq").asLong();
+        long beginSeq = Math.max(1, maxSeq - 50);
+        // Step 2: pull messages using seqRanges format (NOT beginSeq/endSeq)
+        ObjectNode pullBody = mapper.createObjectNode();
+        pullBody.put("userID", userId);
+        // seqRanges is an array of {conversationID, begin, end, num}
+        ArrayNode seqRanges = pullBody.putArray("seqRanges");
+        ObjectNode range = seqRanges.addObject();
+        range.put("conversationID", conversationId);
+        range.put("begin", beginSeq);
+        range.put("end", maxSeq);
+        range.put("num", (int) Math.min(50, maxSeq - beginSeq + 1));
+        return post(apiUrl + "/msg/pull_msg_by_seq", pullBody, userToken, opId);
     }
 
     // ------------------------------------------------------------------
@@ -209,7 +341,8 @@ public class OpenImServerClient {
             String groupId,
             String text,
             int sessionType,
-            String operationId) {
+            String operationId,
+            String ex) {
         String opId = ensureOperationId(operationId, "openim-send");
         doWithToken(
                 token ->
@@ -221,7 +354,8 @@ public class OpenImServerClient {
                                 groupId,
                                 text,
                                 sessionType,
-                                opId),
+                                opId,
+                                ex),
                 opId);
     }
 
@@ -258,7 +392,8 @@ public class OpenImServerClient {
             String groupId,
             String text,
             int sessionType,
-            String operationId) {
+            String operationId,
+            String ex) {
         ObjectNode content = mapper.createObjectNode();
         content.put("content", text);
 
@@ -272,6 +407,10 @@ public class OpenImServerClient {
         body.put("contentType", OpenImConstants.CONTENT_TYPE_TEXT);
         body.set("content", content);
         body.put("sendTime", System.currentTimeMillis());
+        // Extension field: marks this as a bot auto-reply (for loop prevention on the receiver).
+        if (ex != null && !ex.isEmpty()) {
+            body.put("ex", ex);
+        }
 
         post(apiUrl + "/msg/send_msg", body, token, operationId);
     }

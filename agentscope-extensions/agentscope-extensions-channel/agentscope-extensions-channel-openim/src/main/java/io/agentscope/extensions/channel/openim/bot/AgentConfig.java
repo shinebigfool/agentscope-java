@@ -38,6 +38,7 @@ public record AgentConfig(
         @JsonProperty("llm_config_id") String llmConfigId,
         @JsonProperty("memory_scope") String memoryScope,
         @JsonProperty("enabled") Boolean enabled,
+        @JsonProperty("use_gateway") Boolean useGateway,
         @JsonProperty("created_time") String createdTime,
         @JsonProperty("update_time") String updateTime) {
 
@@ -47,5 +48,15 @@ public record AgentConfig(
      */
     public boolean isEnabled() {
         return enabled == null || enabled;
+    }
+
+    /**
+     * Whether this config should route through the Gateway (stateful, tool-capable) instead of the
+     * single-turn {@code BotLlmClient.chat()} path. {@code null}/{@code false} = single-turn,
+     * {@code true} = Gateway path with memory + tools. (Record accessor returns the raw Boolean;
+     * this helper unwraps it for convenience.)
+     */
+    public boolean shouldUseGateway() {
+        return useGateway != null && useGateway;
     }
 }

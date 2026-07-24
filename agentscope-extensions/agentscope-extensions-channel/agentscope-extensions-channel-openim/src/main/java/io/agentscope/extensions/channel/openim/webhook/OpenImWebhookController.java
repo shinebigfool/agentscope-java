@@ -83,6 +83,8 @@ public class OpenImWebhookController {
                     return ack();
                 }
                 String operationId = resolveOperationId(req);
+                // Detect auto-reply: if ex contains auto_reply:true, the sender is a bot.
+                boolean fromAutoReply = req.ex != null && req.ex.contains("\"auto_reply\":true");
                 OpenImTask task =
                         OpenImTask.single(
                                 req.serverMsgID,
@@ -93,7 +95,8 @@ public class OpenImWebhookController {
                                 text,
                                 req.seq,
                                 bot.botType(),
-                                bot.adminRole());
+                                bot.adminRole(),
+                                fromAutoReply);
                 enqueue(task, operationId, req.serverMsgID);
             } else if (req.contentType == OpenImConstants.CONTENT_TYPE_FILE) {
                 // File message — check if there's a pending model install marker
@@ -121,7 +124,8 @@ public class OpenImWebhookController {
                                     "__INSTALL_MODEL__:" + req.content,
                                     req.seq,
                                     bot.botType(),
-                                    bot.adminRole());
+                                    bot.adminRole(),
+                                    false);
                     enqueue(task, operationId, req.serverMsgID);
                 }
                 // No pending marker — just ACK (normal file message, not for us)
@@ -283,6 +287,9 @@ public class OpenImWebhookController {
         public String content;
 
         public long seq;
+
+        /** Extension field (JSON string). Used for auto_reply detection. */
+        public String ex;
     }
 
     private record AtTextContent(String text, java.util.List<String> atUserList) {}

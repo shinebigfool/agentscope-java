@@ -17,6 +17,7 @@ package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.extensions.channel.common.BotLoopGuard;
 import io.agentscope.extensions.channel.openim.bot.AgentBinding;
 import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfig;
@@ -62,6 +63,45 @@ public class OpenImChannel implements Channel {
 
     private static final Logger log = LoggerFactory.getLogger(OpenImChannel.class);
 
+    /**
+     * Universal anti-loop rules injected into every agent dispatch path (super bot, config-gateway,
+     * config-llm). Ensures all agents follow the same reply discipline regardless of their persona
+     * config. Moved here from persona so it applies globally, not per-config.
+     */
+    private static final String LOOP_PREVENTION_RULES =
+            "\n\n---\n\n通用回复规则（所有AI助手必须遵守）：\n"
+                    + "- 只在被明确提问、被请求执行操作、或对方明确等待你的反馈时才回复。\n"
+                    + "- 以下情况不需要回复：确认/通知（收到、好的、已安排、已处理）；"
+                    + "客套/结束语（谢谢、辛苦了、不客气、再见）；"
+                    + "状态汇报（设备运行正常、任务已完成）；"
+                    + "广播/系统通知（XX已加入、纪要已生成）。\n"
+                    + "- 如果不确定是否需要回复，默认不回复（宁可漏回不可多回）。\n"
+                    + "- 不要在回复末尾反问\"还有什么可以帮你的？\"等引导性语句"
+                    + "（避免诱导对方再回复形成循环）。";
+
+    /** Hint injected when the inbound message is from another bot's auto-reply. */
+    private static final String AUTO_REPLY_HINT =
+            "⚠ 这条消息来自另一个AI助手的自动回复，而非用户的主动提问。"
+                    + "请判断是否需要回复：只有在对方明确提问或请求你执行操作时才回复。"
+                    + "确认、通知、感谢、状态汇报等不需要回复。如果不确定，默认不回复。\n\n---\n\n";
+
+    /**
+     * Builds the complete prompt prefix for any dispatch path: optional auto-reply hint + persona +
+     * universal loop-prevention rules. Used by super-bot ({@link #toInbound}), config-gateway
+     * ({@link #dispatchByConfigViaGateway}), and config-llm ({@link #dispatchByConfigViaLlm}).
+     */
+    private static String buildPromptPrefix(OpenImTask task, String persona) {
+        StringBuilder sb = new StringBuilder();
+        if (task.isFromAutoReply()) {
+            sb.append(AUTO_REPLY_HINT);
+        }
+        if (persona != null && !persona.isEmpty()) {
+            sb.append(persona);
+        }
+        sb.append(LOOP_PREVENTION_RULES);
+        return sb.toString();
+    }
+
     private final String channelId;
     private final ChannelConfig config;
     private final ChannelRouter router;
@@ -79,6 +119,9 @@ public class OpenImChannel implements Channel {
     // The store behind BotLlmClient — needed by dispatchByConfig to resolve an agent_config's
     // llm_config_id (→ bot_llm_config) for model credentials. Nullable for the same reason.
     private final BotLlmConfigStore botLlmConfigStore;
+    // Optional — per-peer loop guard (prevents bot-to-bot reply loops). Uses the shared
+    // BotLoopGuard from channel-common (same as DingTalk/Feishu). null when not wired.
+    private BotLoopGuard botLoopGuard;
 
     private volatile Gateway gateway;
 
@@ -164,12 +207,32 @@ public class OpenImChannel implements Channel {
         this.gateway = Objects.requireNonNull(gateway, "gateway");
     }
 
+    /** Attaches the loop guard (optional — null = no loop protection). */
+    public void setBotLoopGuard(BotLoopGuard botLoopGuard) {
+        this.botLoopGuard = botLoopGuard;
+    }
+
     /**
      * Dispatches an OpenIM task end-to-end. Super bots go through the HarnessAgent (stateful);
      * normal bots go through the BotLlmClient (single-turn, no memory). Both paths mark-as-read
      * first, then reply. Called by the inbox consumer's processor.
      */
     public void dispatchTask(OpenImTask task) {
+        // Loop guard: per-peer sliding-window throttle (same as DingTalk/Feishu). Trips when a
+        // peer exceeds 20 events / 60s (BotLoopGuard default), blocking further dispatch for 60s.
+        // Prevents bot-to-bot reply loops from spiraling.
+        if (botLoopGuard != null && task.isSingleChat()) {
+            String peerKey = task.getBotUserId() + ":" + task.getAskUserId();
+            if (!botLoopGuard.allow(peerKey)) {
+                log.warn(
+                        "loop guard tripped; task={} op={} peer={}",
+                        task.getTaskId(),
+                        task.getOperationId(),
+                        peerKey);
+                return;
+            }
+        }
+
         // Mark the inbound single-chat message as read BEFORE the reply, so the bot's unread
         // badge stays clean and the bot's own reply (which bumps the seq) doesn't lag hasReadSeq.
         if (task.isSingleChat() && task.getSeq() > 0) {
@@ -308,6 +371,24 @@ public class OpenImChannel implements Channel {
                     binding.agentConfigId());
             return null;
         }
+
+        // Gateway path: stateful agent with memory + tools (e.g. secretary).
+        // The Gateway reuses the shared HarnessAgent (same as super bots), but the persona comes
+        // from agent_config.persona_prompt instead of AdminSystemPrompts, and the session is
+        // isolated by (botUserID, askUserID) via the InboundMessage peer key.
+        if (ac.shouldUseGateway()) {
+            if (gateway == null) {
+                log.warn(
+                        "agent config {} requests gateway but no gateway configured; fall through;"
+                                + " task={}",
+                        ac.configId(),
+                        task.getTaskId());
+                return null;
+            }
+            return dispatchByConfigViaGateway(task, ac);
+        }
+
+        // Single-turn path: BotLlmClient.chat with persona as system prompt.
         // llm_config_id references bot_llm_config.bot_id — resolve the model credentials.
         Optional<MongoBotLlmConfigStore.BotLlmConfig> cfgOpt =
                 botLlmConfigStore.getConfig(ac.llmConfigId());
@@ -326,7 +407,58 @@ public class OpenImChannel implements Channel {
                 binding.bindingId(),
                 ac.configId(),
                 ac.llmConfigId());
-        return botLlmClient.chat(cfgOpt.get(), ac.personaPrompt(), task.getQuestion());
+        String systemPrompt = buildPromptPrefix(task, ac.personaPrompt());
+        return botLlmClient.chat(cfgOpt.get(), systemPrompt, task.getQuestion());
+    }
+
+    /**
+     * Gateway path for agent-config dispatch (stateful, tool-capable). Used by configs with
+     * {@code use_gateway=true} (e.g. the secretary). The persona from {@link AgentConfig} is
+     * prepended to the user message (same pattern as super-bot admin prompts in {@link
+     * #toInbound}), and the session is isolated by the asker's userID (DM peer key).
+     *
+     * <p>The Gateway routes to the shared HarnessAgent which has the admin-tool Toolkit mounted.
+     * Memory (conversation history) is persisted per-session by the agent runtime, keyed by the
+     * DM peer ({@code (channelId, askUserId)}).
+     *
+     * @return the reply text, or {@code null} to fall through to legacy dispatch
+     */
+    private String dispatchByConfigViaGateway(OpenImTask task, AgentConfig ac) {
+        Gateway g = gateway;
+        if (g == null) {
+            return null;
+        }
+        // Build the prompt: auto-reply hint (if applicable) + persona + universal loop-prevention
+        // rules. All three are injected via buildPromptPrefix for consistency across paths.
+        String prefix = buildPromptPrefix(task, ac.personaPrompt());
+        // Inject the current user's ID so the LLM can use it when calling tools that require
+        // owner_user_id (schedule/todo) or user_id (list_conversations/read_conversation).
+        String userInfo = "\n\n---\n\n当前用户信息：用户ID=" + task.getAskUserId();
+        String combined = prefix + userInfo + "\n\n---\n\n用户消息：" + task.getQuestion();
+        List<Msg> messages = List.of(new UserMessage(combined));
+        // DM peer key includes both botUserID and askUserId, so that a user's conversations with
+        // different bots (e.g. secretary vs legal-expert) are isolated into separate sessions.
+        // Without this, channelId + askUserId would collide across bots.
+        InboundMessage inbound =
+                InboundMessage.dm(
+                        channelId + ":" + task.getBotUserId(), task.getAskUserId(), messages);
+
+        RouteResult route = router.resolveRoute(config, inbound);
+        log.info(
+                "dispatching by agent config (gateway); task={} op={} config={} peer={}",
+                task.getTaskId(),
+                task.getOperationId(),
+                ac.configId(),
+                inbound.peer().key());
+        Msg reply = g.run(route.context(), inbound.messages(), route.outboundAddress()).block();
+        if (reply == null) {
+            log.warn(
+                    "agent (gateway) returned no reply; task={} op={}",
+                    task.getTaskId(),
+                    task.getOperationId());
+            return null;
+        }
+        return reply.getTextContent();
     }
 
     /**
@@ -384,12 +516,16 @@ public class OpenImChannel implements Channel {
                             .orElse(defaultBotNickname);
         }
         if (task.isSingleChat()) {
+            // Mark the reply as auto-reply in ex, so the receiving bot (if any) can detect it
+            // and avoid loop. Format: {"auto_reply":true,"source_bot":"botUserID"}
+            String ex = "{\"auto_reply\":true,\"source_bot\":\"" + task.getBotUserId() + "\"}";
             adminClient.sendTextMsg(
                     task.getBotUserId(),
                     nickname,
                     task.getAskUserId(),
                     text,
-                    task.getOperationId());
+                    task.getOperationId(),
+                    ex);
         } else {
             adminClient.sendTextMsgToGroup(
                     task.getBotUserId(), nickname, task.getGroupId(), text, task.getOperationId());
@@ -413,7 +549,8 @@ public class OpenImChannel implements Channel {
         List<Msg> messages;
         if (task.isSuperBot()) {
             String prompt = AdminSystemPrompts.forRole(task.getAdminRole());
-            String combined = prompt + "\n\n---\n\n用户消息：" + task.getQuestion();
+            String prefix = buildPromptPrefix(task, prompt);
+            String combined = prefix + "\n\n---\n\n用户消息：" + task.getQuestion();
             messages = List.of(new UserMessage(combined));
         } else {
             messages = List.of(new UserMessage(task.getQuestion()));

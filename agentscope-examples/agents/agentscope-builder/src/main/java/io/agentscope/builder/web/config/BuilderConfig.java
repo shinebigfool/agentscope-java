@@ -36,6 +36,7 @@ import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import io.agentscope.extensions.channel.openim.tool.AdminToolCatalog;
+import io.agentscope.extensions.channel.openim.tool.ConversationPullTool;
 import io.agentscope.extensions.channel.openim.tool.GenericHttpTool;
 import io.agentscope.extensions.channel.openim.tool.InstallModelTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
@@ -203,7 +204,8 @@ public class BuilderConfig {
             BaseStore baseStore,
             Optional<AgentStateStore> sessionOpt,
             @Autowired(required = false) AdminApiClient adminApiClient,
-            @Autowired(required = false) ModelInstallService modelInstallService)
+            @Autowired(required = false) ModelInstallService modelInstallService,
+            @Autowired(required = false) OpenImServerClient openImServerClient)
             throws IOException {
         Path cwd = resolveCwd();
         ensureAgentscopeConfig();
@@ -269,6 +271,14 @@ public class BuilderConfig {
                         // Register install_model tool if Ollama is configured
                         if (modelInstallService != null) {
                             tk.registerAgentTool(new InstallModelTool(modelInstallService));
+                        }
+                        // Register conversation PULL tools for secretary agent (cross-conversation
+                        // read: list_conversations + read_conversation)
+                        if (openImServerClient != null) {
+                            tk.registerAgentTool(
+                                    new ConversationPullTool(openImServerClient, true));
+                            tk.registerAgentTool(
+                                    new ConversationPullTool(openImServerClient, false));
                         }
                         b.toolkit(tk);
                         log.info(

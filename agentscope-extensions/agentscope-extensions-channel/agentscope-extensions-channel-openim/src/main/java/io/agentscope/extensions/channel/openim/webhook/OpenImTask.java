@@ -72,6 +72,9 @@ public class OpenImTask {
     /** Admin role for super bots (APP/LLM/NONE). Meaningful only when botType=SUPER. */
     private AdminRole adminRole;
 
+    /** True when this message was sent by a bot auto-reply (detected via ex field). */
+    private boolean fromAutoReply;
+
     /** Enqueue epoch millis (backlog monitoring). */
     private long enqueueAt;
 
@@ -86,7 +89,8 @@ public class OpenImTask {
             String question,
             long seq,
             BotType botType,
-            AdminRole adminRole) {
+            AdminRole adminRole,
+            boolean fromAutoReply) {
         OpenImTask t = new OpenImTask();
         t.taskId = UUID.randomUUID().toString();
         t.serverMsgId = serverMsgId;
@@ -101,6 +105,7 @@ public class OpenImTask {
         t.groupId = "";
         t.botType = botType;
         t.adminRole = adminRole;
+        t.fromAutoReply = fromAutoReply;
         t.enqueueAt = System.currentTimeMillis();
         return t;
     }
@@ -282,5 +287,14 @@ public class OpenImTask {
     /** True if this task targets a super bot (level=2, HarnessAgent path). */
     public boolean isSuperBot() {
         return botType == BotType.SUPER;
+    }
+
+    /** True if the inbound message was sent by a bot auto-reply (detected via ex field). */
+    public boolean isFromAutoReply() {
+        return fromAutoReply;
+    }
+
+    public void setFromAutoReply(boolean fromAutoReply) {
+        this.fromAutoReply = fromAutoReply;
     }
 }

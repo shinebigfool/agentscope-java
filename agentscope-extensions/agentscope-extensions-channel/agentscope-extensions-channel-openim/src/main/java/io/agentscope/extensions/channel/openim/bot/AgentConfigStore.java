@@ -53,7 +53,7 @@ public class AgentConfigStore {
 
     /** Sentinel cached for "looked up but not found / disabled" (negative cache). */
     private static final AgentConfig UNBOUND_SENTINEL =
-            new AgentConfig("__unbound__", "", "", "", "", Boolean.FALSE, "", "");
+            new AgentConfig("__unbound__", "", "", "", "", Boolean.FALSE, null, "", "");
 
     public AgentConfigStore(AdminApiClient adminClient) {
         this.adminClient = adminClient;
