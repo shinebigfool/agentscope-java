@@ -25,7 +25,6 @@ import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ModelCreationContext;
 import io.agentscope.core.model.ModelRegistry;
-import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -134,9 +133,11 @@ public class BotLlmClient {
      * Builds the model via {@link ModelRegistry} SPI dispatch.
      *
      * <p>The bot config's {@code provider} + {@code model} are joined into a SPI model id of the form
-     * {@code "<provider>:<model>"} (e.g. {@code "dashscope:qwen-turbo"}, {@code "openai:gpt-4o"}).
+     * {@code "<provider>:<model>"} (e.g. {@code "dashscope:qwen-turbo"}, {@code "ollama:qwen2.5"}).
      * The first SPI provider whose {@code supports(modelId)} matches is selected, so adding a new
-     * provider only requires putting its extension jar on the classpath — no code change here.
+     * provider only requires putting its extension jar on the classpath — no code change here. This
+     * includes ollama: the {@code agentscope-extensions-model-ollama} jar provides the SPI provider;
+     * there is no ollama-specific branch in this client.
      */
     private static Model buildModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
         String provider = normalizeProvider(cfg.provider());
@@ -148,16 +149,6 @@ public class BotLlmClient {
                             + " model="
                             + modelName);
         }
-        // For ollama provider, use OpenAIChatModel directly (Ollama exposes OpenAI-compatible API)
-        if ("ollama".equalsIgnoreCase(provider)) {
-            return OpenAIChatModel.builder()
-                    .apiKey(trimToNull(cfg.apiKey()) != null ? trimToNull(cfg.apiKey()) : "ollama")
-                    .modelName(modelName)
-                    .baseUrl(normalizeEndpoint(cfg, provider))
-                    .stream(false)
-                    .build();
-        }
-        // For other providers, use ModelRegistry SPI resolution
         String modelId = provider + ":" + modelName;
         ModelCreationContext ctx =
                 ModelCreationContext.builder()
@@ -179,6 +170,13 @@ public class BotLlmClient {
      * API path and yields HTTP 404. To stay backward-compatible without requiring a data migration,
      * we drop the endpoint whenever it looks like a compatible-mode URL and the provider is not
      * {@code openai}; the native SDK then falls back to its built-in default base URL.
+     *
+     * <p>Similarly, ollama endpoints historically carry a trailing {@code /v1} (because ollama bots
+     * used to be served by the OpenAI-compatible {@code OpenAIChatModel}, whose path is {@code
+     * /v1/chat/completions}). Now that ollama is resolved via the SPI {@code OllamaChatModel}, which
+     * hits the native {@code /api/chat}, the trailing {@code /v1} must be stripped — otherwise the
+     * client builds {@code .../v1/api/chat} and Ollama returns 404. This lets existing {@code
+     * bot_llm_config} records with {@code .../v1} endpoints keep working unchanged.
      */
     private static String normalizeEndpoint(
             MongoBotLlmConfigStore.BotLlmConfig cfg, String provider) {
@@ -189,6 +187,10 @@ public class BotLlmClient {
         if (endpoint.contains("compatible-mode") && !provider.equals("openai")) {
             // compatible-mode URL is OpenAI-protocol only; let the native SDK use its default.
             return null;
+        }
+        if ("ollama".equalsIgnoreCase(provider) && endpoint.endsWith("/v1")) {
+            // Ollama native API (/api/chat) lives at the root; strip the OpenAI-style /v1 suffix.
+            return endpoint.substring(0, endpoint.length() - 3);
         }
         return endpoint;
     }

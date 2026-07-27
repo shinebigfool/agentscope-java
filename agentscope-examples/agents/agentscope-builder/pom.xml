@@ -56,6 +56,13 @@
             <artifactId>agentscope-extensions-model-dashscope</artifactId>
         </dependency>
 
+        <!-- Ollama model provider (SPI): runtime provider for the OpenIM channel's ollama-backed
+             bots. Resolved via ModelRegistry when a bot_llm_config has provider=ollama. -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-ollama</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-extensions-mysql</artifactId>
@@ -97,7 +104,8 @@
             <groupId>org.mongodb</groupId>
             <artifactId>mongodb-driver-sync</artifactId>
         </dependency>
-        <!-- OpenAI-compatible model: runtime model for the OpenIM channel's normal-bot single-turn chat. -->
+        <!-- OpenAI-compatible model provider (SPI): runtime provider for bots whose
+             bot_llm_config.provider=openai, and for any agent using OpenAI-protocol models. -->
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-extensions-model-openai</artifactId>
