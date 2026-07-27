@@ -683,13 +683,47 @@ public final class AdminToolCatalog {
         return tools;
     }
 
-    /** Returns all admin tools (app-admin + llm-admin + model-registry + schedule-todo). */
+    /**
+     * Scheduled task tool. Lets the secretary create one-off timed tasks (e.g. "每天5点提醒我写周报"
+     * → create a custom task with trigger_time). The admin-api scheduler scans and executes them.
+     */
+    public static List<GenericHttpTool> scheduledTaskTools(AdminApiClient client) {
+        List<GenericHttpTool> tools = new ArrayList<>();
+        tools.add(
+                http(
+                        client,
+                        "create_scheduled_task",
+                        "创建一条定时任务。当用户要求定时提醒（如每天下午5点提醒我写周报、明天上午9点提醒我开会）时调用。" + "系统会在指定时间自动给用户发送消息。",
+                        "POST",
+                        "/api/scheduled-task",
+                        false,
+                        () -> {
+                            java.util.Map<String, Object> props = new java.util.HashMap<>();
+                            props.put("user_id", str("要提醒的用户ID", true));
+                            props.put("task_type", str("任务类型custom", true));
+                            props.put(
+                                    "trigger_time",
+                                    str("触发时间RFC3339如2026-07-25T17:00:00+08:00", true));
+                            props.put("payload", str("提醒内容如写周报", false));
+                            java.util.Map<String, Object> schema = new java.util.HashMap<>();
+                            schema.put("type", "object");
+                            schema.put("properties", props);
+                            schema.put(
+                                    "required",
+                                    java.util.List.of("user_id", "task_type", "trigger_time"));
+                            return schema;
+                        }));
+        return tools;
+    }
+
+    /** Returns all admin tools (app-admin + llm-admin + model-registry + schedule-todo + scheduled-task). */
     public static List<GenericHttpTool> allAdminTools(AdminApiClient client) {
         List<GenericHttpTool> all = new ArrayList<>();
         all.addAll(appAdminTools(client));
         all.addAll(llmAdminTools(client));
         all.addAll(modelRegistryTools(client));
         all.addAll(scheduleTodoTools(client));
+        all.addAll(scheduledTaskTools(client));
         return all;
     }
 
