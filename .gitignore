@@ -90,3 +90,4 @@ logs/
 .omc/
 .agents/skills/
 .zcode
+.zread
