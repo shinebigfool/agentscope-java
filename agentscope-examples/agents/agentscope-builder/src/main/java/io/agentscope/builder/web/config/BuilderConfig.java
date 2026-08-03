@@ -39,6 +39,7 @@ import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import io.agentscope.extensions.channel.openim.tool.CallActionTool;
 import io.agentscope.extensions.channel.openim.tool.ConversationPullTool;
 import io.agentscope.extensions.channel.openim.tool.InstallModelTool;
+import io.agentscope.extensions.channel.openim.tool.SendCardTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
@@ -287,6 +288,8 @@ public class BuilderConfig {
                             tk.registerAgentTool(
                                     new ConversationPullTool(
                                             openImServerClient, false, adminApiClient));
+                            // Register send_card tool (interactive cards: confirm/form/select)
+                            tk.registerAgentTool(new SendCardTool(openImServerClient));
                         }
                         // Register call_action tool (dynamic factory): single entry point for
                         // all external + admin actions. The LLM calls call_action(action_name,

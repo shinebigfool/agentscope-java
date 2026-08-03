@@ -145,6 +145,40 @@ public class OpenImServerClient {
     }
 
     /**
+     * Sends a custom (card) message to a single-chat peer. The card JSON is sent as-is in the
+     * content field with contentType=Custom(110). OpenIM stores and delivers it verbatim — the
+     * client is responsible for rendering.
+     *
+     * @param sendId the bot's userID
+     * @param senderNickname display name
+     * @param recvId target user's userID
+     * @param cardJson the card payload JSON string (e.g. {"card_type":"confirm",...})
+     * @param operationId tracing id
+     * @param ex optional extension field (auto_reply marker)
+     */
+    public void sendCardMsg(
+            String sendId,
+            String senderNickname,
+            String recvId,
+            String cardJson,
+            String operationId,
+            String ex) {
+        doWithToken(
+                token ->
+                        doSendCustom(
+                                token,
+                                sendId,
+                                senderNickname,
+                                recvId,
+                                "",
+                                cardJson,
+                                OpenImConstants.SESSION_TYPE_SINGLE,
+                                operationId,
+                                ex),
+                operationId);
+    }
+
+    /**
      * Marks a single-chat conversation as read on behalf of the bot, so the bot's unread badge
      * stays clean. Ported from {@code openim-bot-bridge} {@code MarkConversationAsRead}.
      *
@@ -412,6 +446,38 @@ public class OpenImServerClient {
             body.put("ex", ex);
         }
 
+        post(apiUrl + "/msg/send_msg", body, token, operationId);
+    }
+
+    /** Sends a custom (card) message — contentType=110. open-im requires content to be
+     * CustomElem format: {"data":"<card JSON string>","description":"..."}. */
+    private void doSendCustom(
+            String token,
+            String sendId,
+            String senderNickname,
+            String recvId,
+            String groupId,
+            String cardJson,
+            int sessionType,
+            String operationId,
+            String ex) {
+        ObjectNode body = mapper.createObjectNode();
+        body.put("sendID", sendId);
+        body.put("recvID", recvId);
+        body.put("groupID", groupId);
+        body.put("senderPlatformID", 1);
+        body.put("senderNickname", senderNickname);
+        body.put("sessionType", sessionType);
+        body.put("contentType", OpenImConstants.CONTENT_TYPE_CUSTOM);
+        // open-im CustomElem requires {"data":"<string>"} — the card JSON goes inside data as a string.
+        ObjectNode customElem = mapper.createObjectNode();
+        customElem.put("data", cardJson);
+        customElem.put("description", "interactive_card");
+        body.set("content", customElem);
+        body.put("sendTime", System.currentTimeMillis());
+        if (ex != null && !ex.isEmpty()) {
+            body.put("ex", ex);
+        }
         post(apiUrl + "/msg/send_msg", body, token, operationId);
     }
 

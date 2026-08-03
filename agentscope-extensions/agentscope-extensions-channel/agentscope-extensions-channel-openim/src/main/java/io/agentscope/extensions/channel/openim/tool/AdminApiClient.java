@@ -246,10 +246,7 @@ public class AdminApiClient {
             }
             List<ActionMeta> result = new ArrayList<>();
             for (JsonNode item : list) {
-                result.add(
-                        mapper.treeToValue(
-                                item,
-                                ActionMeta.class));
+                result.add(mapper.treeToValue(item, ActionMeta.class));
             }
             return result;
         } catch (Exception e) {

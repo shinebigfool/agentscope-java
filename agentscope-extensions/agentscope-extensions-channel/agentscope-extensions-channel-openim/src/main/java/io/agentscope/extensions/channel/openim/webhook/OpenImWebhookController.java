@@ -66,6 +66,55 @@ public class OpenImWebhookController {
         this.modelInstallService = modelInstallService;
     }
 
+    /**
+     * Inject endpoint for card interaction callbacks. admin-api calls this directly when a user
+     * submits a card — bypassing open-im entirely (no extra message in the chat). The task is
+     * enqueued into the Redis Stream just like a webhook-triggered task, so the bot processes it
+     * normally and replies via deliverReply.
+     *
+     * <p>This avoids the "extra message bubble" problem: the user's form submission data goes
+     * straight to the agent without creating an IM message.
+     */
+    @PostMapping("/injectMessage")
+    public Map<String, Object> handleInject(@RequestBody InjectReq req) {
+        try {
+            BotDirectory.BotInfo bot = botDirectory.getBot(req.botUserId).orElse(null);
+            if (bot == null) {
+                log.warn("inject: unknown bot {}", req.botUserId);
+                return ack();
+            }
+            String operationId = "inject-" + System.currentTimeMillis();
+            OpenImTask task =
+                    OpenImTask.single(
+                            "inject-" + operationId,
+                            operationId,
+                            req.botUserId,
+                            req.userId,
+                            req.userNickname != null ? req.userNickname : req.userId,
+                            req.text,
+                            0, // seq=0: skip mark-read (no real open-im message)
+                            bot.botType(),
+                            bot.adminRole(),
+                            false); // not from auto-reply
+            enqueue(task, operationId, "inject-" + operationId);
+            log.info("inject task enqueued; bot={} user={} text={}",
+                    req.botUserId, req.userId,
+                    req.text.length() > 80 ? req.text.substring(0, 80) + "..." : req.text);
+            return ack();
+        } catch (Exception e) {
+            log.error("inject failed", e);
+            return ack();
+        }
+    }
+
+    /** Request body for /injectMessage. */
+    public static class InjectReq {
+        public String botUserId;
+        public String userId;
+        public String userNickname;
+        public String text;
+    }
+
     @PostMapping("/callbackAfterMsgSaveDBCommand")
     public Map<String, Object> handleSingleChatCallback(@RequestBody CallbackMsgReq req) {
         try {

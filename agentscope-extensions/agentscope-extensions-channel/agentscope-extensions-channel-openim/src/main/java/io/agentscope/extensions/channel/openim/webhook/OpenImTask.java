@@ -75,6 +75,10 @@ public class OpenImTask {
     /** True when this message was sent by a bot auto-reply (detected via ex field). */
     private boolean fromAutoReply;
 
+    /** Set to true when a tool (e.g. SendCardTool) has already sent a card this turn.
+     *  Checked by dispatchTask to skip the text reply. */
+    private boolean cardSent;
+
     /** Enqueue epoch millis (backlog monitoring). */
     private long enqueueAt;
 
@@ -296,5 +300,13 @@ public class OpenImTask {
 
     public void setFromAutoReply(boolean fromAutoReply) {
         this.fromAutoReply = fromAutoReply;
+    }
+
+    public boolean isCardSent() {
+        return cardSent;
+    }
+
+    public void setCardSent(boolean cardSent) {
+        this.cardSent = cardSent;
     }
 }

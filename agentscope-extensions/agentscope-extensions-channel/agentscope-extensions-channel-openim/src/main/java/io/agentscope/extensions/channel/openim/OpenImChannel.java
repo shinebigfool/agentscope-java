@@ -15,6 +15,8 @@
  */
 package io.agentscope.extensions.channel.openim;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.channel.common.BotLoopGuard;
@@ -28,6 +30,7 @@ import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
+import io.agentscope.extensions.channel.openim.tool.SendCardTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import io.agentscope.harness.agent.gateway.Gateway;
@@ -77,7 +80,12 @@ public class OpenImChannel implements Channel {
                     + "广播/系统通知（XX已加入、纪要已生成）。\n"
                     + "- 如果不确定是否需要回复，默认不回复（宁可漏回不可多回）。\n"
                     + "- 不要在回复末尾反问\"还有什么可以帮你的？\"等引导性语句"
-                    + "（避免诱导对方再回复形成循环）。";
+                    + "（避免诱导对方再回复形成循环）。\n"
+                    + "- 当需要用户提供多个信息字段（如创建用户需要手机号+密码+昵称）时，"
+                    + "优先调用send_card发送form表单卡片让用户一次性填写，"
+                    + "不要让用户一条一条打字。需要确认时用confirm卡片，"
+                    + "需要选择时用select卡片。\n"
+                    + "- 发送卡片后，必须等待用户提交数据，绝不能自己编造数据直接执行操作。";
 
     /** Hint injected when the inbound message is from another bot's auto-reply. */
     private static final String AUTO_REPLY_HINT =
@@ -88,7 +96,7 @@ public class OpenImChannel implements Channel {
     /**
      * Builds the complete prompt prefix for any dispatch path: optional auto-reply hint + persona +
      * universal loop-prevention rules. Used by super-bot ({@link #toInbound}), config-gateway
-     * ({@link #dispatchByConfigViaGateway}), and config-llm ({@link #dispatchByConfigViaLlm}).
+     * ({@link #dispatchByConfigViaGateway}).
      */
     private static String buildPromptPrefix(OpenImTask task, String persona) {
         StringBuilder sb = new StringBuilder();
@@ -190,6 +198,7 @@ public class OpenImChannel implements Channel {
         this.agentBindingStore = agentBindingStore; // nullable — admin-api unconfigured
         this.agentConfigStore = agentConfigStore; // nullable — admin-api unconfigured
         this.botLlmConfigStore = botLlmConfigStore; // nullable — but always wired in practice
+        INSTANCE = this;
     }
 
     @Override
@@ -207,6 +216,27 @@ public class OpenImChannel implements Channel {
         this.gateway = Objects.requireNonNull(gateway, "gateway");
     }
 
+    /**
+     * The task currently being processed on this thread. Set at the top of dispatchTask, cleared at
+     * the bottom. Tools (e.g. SendCardTool) access it via {@link #currentTask()} to set flags like
+     * {@code cardSent}. Safe because the inbox consumer is single-threaded.
+     */
+    private volatile OpenImTask currentTask;
+
+    /** Returns the task currently being dispatched, or null. For tools to set flags on the task. */
+    public static OpenImTask currentTask() {
+        OpenImChannel ch = INSTANCE;
+        return ch != null ? ch.currentTask : null;
+    }
+
+    /** Returns the bot directory for tools to resolve nicknames. */
+    public static io.agentscope.extensions.channel.openim.bot.BotDirectory getBotDirectory() {
+        OpenImChannel ch = INSTANCE;
+        return ch != null ? ch.botDirectory : null;
+    }
+
+    private static volatile OpenImChannel INSTANCE;
+
     /** Attaches the loop guard (optional — null = no loop protection). */
     public void setBotLoopGuard(BotLoopGuard botLoopGuard) {
         this.botLoopGuard = botLoopGuard;
@@ -218,6 +248,7 @@ public class OpenImChannel implements Channel {
      * first, then reply. Called by the inbox consumer's processor.
      */
     public void dispatchTask(OpenImTask task) {
+        this.currentTask = task;
         // Loop guard: per-peer sliding-window throttle (same as DingTalk/Feishu). Trips when a
         // peer exceeds 20 events / 60s (BotLoopGuard default), blocking further dispatch for 60s.
         // Prevents bot-to-bot reply loops from spiraling.
@@ -297,7 +328,14 @@ public class OpenImChannel implements Channel {
             log.debug("reply empty; task={} bot={}", task.getTaskId(), task.getBotUserId());
             return;
         }
+        // If a tool already sent a card this turn, skip the text reply — the card IS the reply.
+        if (task.isCardSent()) {
+            log.info("card was sent this turn, skipping text reply; task={}", task.getTaskId());
+            this.currentTask = null;
+            return;
+        }
         deliverReply(task, text);
+        this.currentTask = null;
     }
 
     /** Super-bot path: route through the HarnessAgent (stateful, tool-capable). */
@@ -473,8 +511,7 @@ public class OpenImChannel implements Channel {
         // The question field contains "__INSTALL_MODEL__:" + the file message content JSON
         String fileContentJson = task.getQuestion().substring("__INSTALL_MODEL__:".length());
         try {
-            com.fasterxml.jackson.databind.JsonNode content =
-                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(fileContentJson);
+            JsonNode content = new ObjectMapper().readTree(fileContentJson);
             String filePath = content.path("filePath").asText("");
             String fileName = content.path("fileName").asText("model.gguf");
 

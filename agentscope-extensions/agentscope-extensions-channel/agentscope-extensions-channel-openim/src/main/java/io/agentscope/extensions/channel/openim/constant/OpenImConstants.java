@@ -33,6 +33,9 @@ public final class OpenImConstants {
     /** constant.AtText — group @-mention message. */
     public static final int CONTENT_TYPE_AT_TEXT = 106;
 
+    /** constant.Custom — custom message (interactive cards, JSON payload). */
+    public static final int CONTENT_TYPE_CUSTOM = 110;
+
     // ---- sessionType (open-im-server constant) ----
     /** SingleChatType. */
     public static final int SESSION_TYPE_SINGLE = 1;
