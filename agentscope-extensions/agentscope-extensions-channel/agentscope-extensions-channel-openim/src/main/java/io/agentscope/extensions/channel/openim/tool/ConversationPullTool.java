@@ -124,9 +124,15 @@ public class ConversationPullTool extends ToolBase {
             return Mono.just(resultBlock(callId, "错误：无法确定用户ID。请在参数中指定 user_id。"));
         }
 
-        // RBAC permission check (P3). Skip if adminClient not configured.
-        if (adminClient != null && !adminClient.checkPermission(userId, "*", getName())) {
-            return Mono.just(resultBlock(callId, "无权限调用此操作：" + getName()));
+        // RBAC permission check: must check the CALLER (runtimeUserId = secretary/user who
+        // initiated the chat), NOT the target userId (whose conversations are being read).
+        // Without this fix, the check validates the target user's permissions instead of the
+        // caller's — defeating the purpose of the permission gate.
+        if (adminClient != null && runtimeUserId != null) {
+            String callerOrgId = adminClient.getUserOrgId(runtimeUserId);
+            if (!adminClient.checkPermission(runtimeUserId, callerOrgId, getName())) {
+                return Mono.just(resultBlock(callId, "无权限调用此操作：" + getName()));
+            }
         }
 
         String opId = "pull-" + getName() + "-" + System.currentTimeMillis();

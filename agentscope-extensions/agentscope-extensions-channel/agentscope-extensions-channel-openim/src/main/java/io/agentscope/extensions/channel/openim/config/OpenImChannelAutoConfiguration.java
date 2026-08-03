@@ -38,10 +38,8 @@ import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImWebhookController;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
-
 import java.time.Duration;
 import java.util.UUID;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -125,9 +123,7 @@ public class OpenImChannelAutoConfiguration {
      * otherwise null (super bots run without tools).
      */
     @Bean
-    @ConditionalOnProperty(
-            prefix = "builder.channel.openim.admin-api",
-            name = "url")
+    @ConditionalOnProperty(prefix = "builder.channel.openim.admin-api", name = "url")
     public AdminApiClient openimAdminApiClient(OpenImChannelProperties props) {
         OpenImChannelProperties.AdminApi cfg = props.getAdminApi();
         AdminApiClient client =
@@ -276,12 +272,9 @@ public class OpenImChannelAutoConfiguration {
             RedisClient redisClient,
             BotDirectory botDirectory,
             BotLlmConfigStore llmConfigStore,
-            @Autowired(required = false)
-            AgentBindingStore agentBindingStore,
-            @Autowired(required = false)
-            AgentConfigStore agentConfigStore,
-            @Autowired(required = false)
-            ActionService actionService) {
+            @Autowired(required = false) AgentBindingStore agentBindingStore,
+            @Autowired(required = false) AgentConfigStore agentConfigStore,
+            @Autowired(required = false) ActionService actionService) {
         ConfigRefreshSubscriber subscriber =
                 new ConfigRefreshSubscriber(redisClient, botDirectory, llmConfigStore);
         if (agentBindingStore != null) {
@@ -308,11 +301,8 @@ public class OpenImChannelAutoConfiguration {
      * picks up its {@code @PostMapping} routes.
      */
     @Bean
-    @ConditionalOnProperty(
-            prefix = "builder.channel.openim.ollama",
-            name = "url")
-    public OllamaClient openimOllamaClient(
-            OpenImChannelProperties props) {
+    @ConditionalOnProperty(prefix = "builder.channel.openim.ollama", name = "url")
+    public OllamaClient openimOllamaClient(OpenImChannelProperties props) {
         OllamaClient client = new OllamaClient(props.getOllama().getUrl(), Duration.ofSeconds(60));
         log.info("ollama client ready; url={}", props.getOllama().getUrl());
         return client;

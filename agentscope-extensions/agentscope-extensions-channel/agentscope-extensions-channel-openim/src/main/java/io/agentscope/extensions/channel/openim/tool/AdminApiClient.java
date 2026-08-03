@@ -18,11 +18,10 @@ package io.agentscope.extensions.channel.openim.tool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.extensions.channel.openim.bot.ActionMeta;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.*;
-
-import io.agentscope.extensions.channel.openim.bot.ActionMeta;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -217,8 +216,7 @@ public class AdminApiClient {
     public ActionMeta getAction(String actionId) {
         try {
             String data = call("GET", "/api/action/" + actionId, null, null, null);
-            return mapper.readValue(
-                    data, ActionMeta.class);
+            return mapper.readValue(data, ActionMeta.class);
         } catch (Exception e) {
             log.warn("getAction failed; action={} err={}", actionId, e.getMessage());
             return null;
@@ -232,8 +230,7 @@ public class AdminApiClient {
      * @param enabledOnly if true, admin-api only returns enabled actions
      * @return list of action metadata (may be empty)
      */
-    public List<ActionMeta> listActionsBatch(
-            List<String> actionIds, boolean enabledOnly) {
+    public List<ActionMeta> listActionsBatch(List<String> actionIds, boolean enabledOnly) {
         try {
             // actionIds=null means "all actions" (for superuser wildcard). Otherwise filter by ids.
             Map<String, Object> query = new HashMap<>();
@@ -247,13 +244,12 @@ public class AdminApiClient {
             if (!list.isArray()) {
                 return List.of();
             }
-            List<io.agentscope.extensions.channel.openim.bot.ActionMeta> result =
-                    new ArrayList<>();
+            List<ActionMeta> result = new ArrayList<>();
             for (JsonNode item : list) {
                 result.add(
                         mapper.treeToValue(
                                 item,
-                                io.agentscope.extensions.channel.openim.bot.ActionMeta.class));
+                                ActionMeta.class));
             }
             return result;
         } catch (Exception e) {
