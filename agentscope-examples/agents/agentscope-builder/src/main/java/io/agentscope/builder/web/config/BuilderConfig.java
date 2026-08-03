@@ -32,12 +32,12 @@ import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
 import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
+import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
-import io.agentscope.extensions.channel.openim.tool.AdminToolCatalog;
+import io.agentscope.extensions.channel.openim.tool.CallActionTool;
 import io.agentscope.extensions.channel.openim.tool.ConversationPullTool;
-import io.agentscope.extensions.channel.openim.tool.GenericHttpTool;
 import io.agentscope.extensions.channel.openim.tool.InstallModelTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
@@ -53,7 +53,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.List;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -205,7 +204,9 @@ public class BuilderConfig {
             Optional<AgentStateStore> sessionOpt,
             @Autowired(required = false) AdminApiClient adminApiClient,
             @Autowired(required = false) ModelInstallService modelInstallService,
-            @Autowired(required = false) OpenImServerClient openImServerClient)
+            @Autowired(required = false) OpenImServerClient openImServerClient,
+            @Autowired(required = false) CallActionTool callActionTool,
+            @Autowired(required = false) RbacActionMiddleware rbacActionMiddleware)
             throws IOException {
         Path cwd = resolveCwd();
         ensureAgentscopeConfig();
@@ -248,6 +249,10 @@ public class BuilderConfig {
         builder.configureAllAgents(
                 b -> {
                     b.middleware(new ToolNotificationMiddleware(toolEventBus));
+                    // RBAC action injection: adds the user's allowed actions to the system prompt.
+                    if (rbacActionMiddleware != null) {
+                        b.middleware(rbacActionMiddleware);
+                    }
                     b.stateStore(stateStore);
                     if (localStore) {
                         b.filesystem(new LocalFilesystemSpec().isolationScope(IsolationScope.USER));
@@ -257,33 +262,48 @@ public class BuilderConfig {
                                         .isolationScope(IsolationScope.USER)
                                         .addSharedPrefix("activity/"));
                     }
-                    // Register admin-api tools (user/role/org/llm-config management) for super
-                    // bots.
-                    // All 19 tools are mounted on the shared agent; the role-specific SystemMessage
-                    // (injected per-turn by OpenImChannel) guides the LLM to use the right subset.
+                    // Register tools on the shared agent toolkit.
+                    // P3: admin/management tools (user/org/model/llm/schedule/todo) are no longer
+                    // registered as individual GenericHttpTools — they are seeded into the action
+                    // table and invoked through call_action (dynamic factory). This reduces the
+                    // toolkit from 33 tools to ~4, saving significant context tokens.
                     if (adminApiClient != null) {
                         Toolkit tk = new Toolkit();
-                        List<GenericHttpTool> adminTools =
-                                AdminToolCatalog.allAdminTools(adminApiClient);
-                        for (GenericHttpTool tool : adminTools) {
-                            tk.registerAgentTool(tool);
-                        }
-                        // Register install_model tool if Ollama is configured
+
+                        // Register install_model tool if Ollama is configured (special flow,
+                        // not an admin-api action — keeps its own tool)
                         if (modelInstallService != null) {
-                            tk.registerAgentTool(new InstallModelTool(modelInstallService));
+                            tk.registerAgentTool(
+                                    new InstallModelTool(modelInstallService, adminApiClient));
                         }
                         // Register conversation PULL tools for secretary agent (cross-conversation
-                        // read: list_conversations + read_conversation)
+                        // read: list_conversations + read_conversation). These stay as direct
+                        // tools because they use OpenImServerClient (not admin-api) and are
+                        // high-frequency for the secretary.
                         if (openImServerClient != null) {
                             tk.registerAgentTool(
-                                    new ConversationPullTool(openImServerClient, true));
+                                    new ConversationPullTool(
+                                            openImServerClient, true, adminApiClient));
                             tk.registerAgentTool(
-                                    new ConversationPullTool(openImServerClient, false));
+                                    new ConversationPullTool(
+                                            openImServerClient, false, adminApiClient));
+                        }
+                        // Register call_action tool (dynamic factory): single entry point for
+                        // all external + admin actions. The LLM calls call_action(action_name,
+                        // input); RbacActionMiddleware injects the allowed action list into the
+                        // prompt. Admin actions (system_code="admin") go through AdminApiClient
+                        // (with token); external actions go through dedicated HTTP.
+                        if (callActionTool != null) {
+                            tk.registerTool(callActionTool);
                         }
                         b.toolkit(tk);
+                        int toolCount =
+                                (modelInstallService != null ? 1 : 0)
+                                        + (openImServerClient != null ? 2 : 0)
+                                        + (callActionTool != null ? 1 : 0);
                         log.info(
-                                "registered {} admin-api tools on harness agent",
-                                adminTools.size() + (modelInstallService != null ? 1 : 0));
+                                "registered {} tools on harness agent (dynamic factory)",
+                                toolCount);
                     }
                 });
 

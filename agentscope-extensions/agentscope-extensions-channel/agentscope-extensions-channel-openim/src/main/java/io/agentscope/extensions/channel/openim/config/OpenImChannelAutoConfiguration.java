@@ -17,6 +17,7 @@ package io.agentscope.extensions.channel.openim.config;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import io.agentscope.extensions.channel.openim.bot.ActionService;
 import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
@@ -24,18 +25,27 @@ import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
 import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.bot.MongoBotDirectoryStore;
 import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
+import io.agentscope.extensions.channel.openim.client.ModelInstallService;
+import io.agentscope.extensions.channel.openim.client.OllamaClient;
+import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
 import io.agentscope.extensions.channel.openim.redis.ConfigRefreshSubscriber;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
+import io.agentscope.extensions.channel.openim.tool.ActionExecutor;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
+import io.agentscope.extensions.channel.openim.tool.CallActionTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImWebhookController;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
+
 import java.time.Duration;
 import java.util.UUID;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -57,13 +67,17 @@ public class OpenImChannelAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(OpenImChannelAutoConfiguration.class);
 
-    /** Lettuce RedisClient (shared by the normal connection and the Pub/Sub connection). */
+    /**
+     * Lettuce RedisClient (shared by the normal connection and the Pub/Sub connection).
+     */
     @Bean(destroyMethod = "shutdown")
     public RedisClient openimRedisClient(OpenImChannelProperties props) {
         return RedisClient.create(props.getRedis().getAddress());
     }
 
-    /** Shared Lettuce connection for Stream inbox + idempotency (thread-safe). */
+    /**
+     * Shared Lettuce connection for Stream inbox + idempotency (thread-safe).
+     */
     @Bean(destroyMethod = "close")
     public StatefulRedisConnection<String, String> openimRedisConnection(RedisClient redisClient) {
         return redisClient.connect();
@@ -111,7 +125,7 @@ public class OpenImChannelAutoConfiguration {
      * otherwise null (super bots run without tools).
      */
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+    @ConditionalOnProperty(
             prefix = "builder.channel.openim.admin-api",
             name = "url")
     public AdminApiClient openimAdminApiClient(OpenImChannelProperties props) {
@@ -160,7 +174,9 @@ public class OpenImChannelAutoConfiguration {
         return directory;
     }
 
-    /** The normal-bot LLM config store, refreshed periodically. */
+    /**
+     * The normal-bot LLM config store, refreshed periodically.
+     */
     @Bean(destroyMethod = "stop")
     public BotLlmConfigStore openimBotLlmConfigStore(
             MongoBotLlmConfigStore mongoStore, OpenImChannelProperties props) {
@@ -172,7 +188,9 @@ public class OpenImChannelAutoConfiguration {
         return store;
     }
 
-    /** Single-turn LLM client for normal bots (uses their own model/endpoint/key). */
+    /**
+     * Single-turn LLM client for normal bots (uses their own model/endpoint/key).
+     */
     @Bean
     public BotLlmClient openimBotLlmClient(BotLlmConfigStore configStore) {
         return new BotLlmClient(configStore);
@@ -184,7 +202,7 @@ public class OpenImChannelAutoConfiguration {
      * lookup (pure legacy NORMAL/SUPER dispatch), same as before this feature.
      */
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(AdminApiClient.class)
+    @ConditionalOnBean(AdminApiClient.class)
     public AgentBindingStore openimAgentBindingStore(AdminApiClient adminApiClient) {
         log.info("agent binding store ready (admin-api backed, cached in-process)");
         return new AgentBindingStore(adminApiClient);
@@ -196,10 +214,54 @@ public class OpenImChannelAutoConfiguration {
      * legacy dispatch.
      */
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(AdminApiClient.class)
+    @ConditionalOnBean(AdminApiClient.class)
     public AgentConfigStore openimAgentConfigStore(AdminApiClient adminApiClient) {
         log.info("agent config store ready (admin-api backed, cached in-process)");
         return new AgentConfigStore(adminApiClient);
+    }
+
+    // ------------------------------------------------------------------
+    //  Dynamic action factory (方案 B: call_action + RBAC middleware)
+    // ------------------------------------------------------------------
+
+    /**
+     * Action metadata + RBAC resolver for the dynamic factory (cached in-process).
+     */
+    @Bean
+    @ConditionalOnBean(AdminApiClient.class)
+    public ActionService openimActionService(AdminApiClient adminApiClient) {
+        log.info("action service ready (admin-api backed, cached in-process)");
+        return new ActionService(adminApiClient);
+    }
+
+    /**
+     * Executes external actions: second-pass RBAC + invokes the real HTTP endpoint.
+     */
+    @Bean
+    @ConditionalOnBean(AdminApiClient.class)
+    public ActionExecutor openimActionExecutor(AdminApiClient adminApiClient) {
+        return new ActionExecutor(adminApiClient, Duration.ofSeconds(30));
+    }
+
+    /**
+     * The single global tool the LLM uses to call any external action.
+     */
+    @Bean
+    @ConditionalOnBean(ActionExecutor.class)
+    public CallActionTool openimCallActionTool(ActionExecutor executor) {
+        log.info("call_action tool ready (dynamic factory)");
+        return new CallActionTool(executor);
+    }
+
+    /**
+     * Injects the user's allowed action list into the system prompt (first permission layer). Only
+     * created when admin-api is configured; absent → no action list in prompt.
+     */
+    @Bean
+    @ConditionalOnBean(ActionService.class)
+    public RbacActionMiddleware openimRbacActionMiddleware(ActionService actionService) {
+        log.info("rbac action middleware ready (onSystemPrompt injection)");
+        return new RbacActionMiddleware(actionService);
     }
 
     /**
@@ -214,10 +276,12 @@ public class OpenImChannelAutoConfiguration {
             RedisClient redisClient,
             BotDirectory botDirectory,
             BotLlmConfigStore llmConfigStore,
-            @org.springframework.beans.factory.annotation.Autowired(required = false)
-                    AgentBindingStore agentBindingStore,
-            @org.springframework.beans.factory.annotation.Autowired(required = false)
-                    AgentConfigStore agentConfigStore) {
+            @Autowired(required = false)
+            AgentBindingStore agentBindingStore,
+            @Autowired(required = false)
+            AgentConfigStore agentConfigStore,
+            @Autowired(required = false)
+            ActionService actionService) {
         ConfigRefreshSubscriber subscriber =
                 new ConfigRefreshSubscriber(redisClient, botDirectory, llmConfigStore);
         if (agentBindingStore != null) {
@@ -225,6 +289,9 @@ public class OpenImChannelAutoConfiguration {
         }
         if (agentConfigStore != null) {
             subscriber.setAgentConfigStore(agentConfigStore);
+        }
+        if (actionService != null) {
+            subscriber.setActionService(actionService);
         }
         subscriber.start();
         log.info(
@@ -241,29 +308,25 @@ public class OpenImChannelAutoConfiguration {
      * picks up its {@code @PostMapping} routes.
      */
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+    @ConditionalOnProperty(
             prefix = "builder.channel.openim.ollama",
             name = "url")
-    public io.agentscope.extensions.channel.openim.client.OllamaClient openimOllamaClient(
+    public OllamaClient openimOllamaClient(
             OpenImChannelProperties props) {
-        io.agentscope.extensions.channel.openim.client.OllamaClient client =
-                new io.agentscope.extensions.channel.openim.client.OllamaClient(
-                        props.getOllama().getUrl(), Duration.ofSeconds(60));
+        OllamaClient client = new OllamaClient(props.getOllama().getUrl(), Duration.ofSeconds(60));
         log.info("ollama client ready; url={}", props.getOllama().getUrl());
         return client;
     }
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(
-            io.agentscope.extensions.channel.openim.client.OllamaClient.class)
-    public io.agentscope.extensions.channel.openim.client.ModelInstallService
-            openimModelInstallService(
-                    io.agentscope.extensions.channel.openim.client.OllamaClient ollamaClient,
-                    OpenImServerClient openimClient,
-                    io.agentscope.extensions.channel.openim.tool.AdminApiClient adminApiClient,
-                    OpenImChannelProperties props,
-                    StatefulRedisConnection<String, String> redisConn) {
-        return new io.agentscope.extensions.channel.openim.client.ModelInstallService(
+    @ConditionalOnBean(OllamaClient.class)
+    public ModelInstallService openimModelInstallService(
+            OllamaClient ollamaClient,
+            OpenImServerClient openimClient,
+            AdminApiClient adminApiClient,
+            OpenImChannelProperties props,
+            StatefulRedisConnection<String, String> redisConn) {
+        return new ModelInstallService(
                 ollamaClient, openimClient, adminApiClient, props, redisConn);
     }
 
@@ -271,9 +334,7 @@ public class OpenImChannelAutoConfiguration {
     public OpenImWebhookController openimWebhookController(
             RedisStreamInbox inbox,
             BotDirectory botDirectory,
-            @org.springframework.beans.factory.annotation.Autowired(required = false)
-                    io.agentscope.extensions.channel.openim.client.ModelInstallService
-                            modelInstallService) {
+            @Autowired(required = false) ModelInstallService modelInstallService) {
         return new OpenImWebhookController(inbox, botDirectory, modelInstallService);
     }
 }

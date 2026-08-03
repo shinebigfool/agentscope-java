@@ -1,0 +1,90 @@
+/*
+ * Copyright 2024-2026 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.agentscope.extensions.channel.openim.middleware;
+
+import io.agentscope.core.agent.Agent;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.middleware.MiddlewareBase;
+import io.agentscope.extensions.channel.openim.bot.ActionMeta;
+import io.agentscope.extensions.channel.openim.bot.ActionService;
+import java.util.List;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * Injects the current user's allowed external actions into the system prompt (动态工厂方案 B).
+ *
+ * <p>Hooks {@code onSystemPrompt} (fires once per call). At that point {@code ctx.getUserId()} is
+ * already the OpenIM askUserId (set by HarnessGateway from InboundMessage.senderId), so we can
+ * safely query RBAC and build the user-specific action list.
+ *
+ * <p>The injected content is plain text (action name + description + example), not tool schemas.
+ * The LLM reads it and calls the single {@code call_action} tool to invoke any listed action. This
+ * keeps the toolkit's tool list at a constant 1 (call_action) regardless of how many actions exist.
+ *
+ * <p>This is the <em>first</em> layer of the two-layer permission model. The second layer is the
+ * RBAC check inside {@code ActionExecutor.execute} (defense-in-depth against the LLM attempting an
+ * action not in its prompt list).
+ */
+public class RbacActionMiddleware implements MiddlewareBase {
+
+    private final ActionService actionService;
+
+    public RbacActionMiddleware(ActionService actionService) {
+        this.actionService = actionService;
+    }
+
+    @Override
+    public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String currentPrompt) {
+        String userId = ctx != null ? ctx.getUserId() : null;
+        if (userId == null || userId.isBlank()) {
+            // No user context (shouldn't happen in channel-openim, but be defensive) — don't
+            // inject.
+            return Mono.just(currentPrompt);
+        }
+
+        // Blocking RBAC query off the calling thread.
+        return Mono.fromCallable(() -> actionService.listAllowedActions(userId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .map(
+                        actions -> {
+                            if (actions.isEmpty()) {
+                                return currentPrompt;
+                            }
+                            return currentPrompt + buildActionSection(actions);
+                        })
+                .onErrorResume(
+                        e -> {
+                            // RBAC query failure must not break the call — keep the original
+                            // prompt.
+                            return Mono.just(currentPrompt);
+                        });
+    }
+
+    /** Formats the action list as a plain-text section appended to the system prompt. */
+    private String buildActionSection(List<ActionMeta> actions) {
+        StringBuilder sb = new StringBuilder("\n\n## 你可以调用以下操作\n");
+        sb.append("使用 call_action 工具调用，传入 action_name 和 input（JSON 格式）。\n\n");
+        for (ActionMeta a : actions) {
+            sb.append("- ").append(a.actionId()).append("：").append(a.description());
+            if (a.inputExample() != null && !a.inputExample().isBlank()) {
+                sb.append("。示例：").append(a.inputExample());
+            }
+            sb.append("\n");
+        }
+        return sb.toString();
+    }
+}

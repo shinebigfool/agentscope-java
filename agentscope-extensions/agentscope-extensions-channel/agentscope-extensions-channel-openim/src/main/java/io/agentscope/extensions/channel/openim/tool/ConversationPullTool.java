@@ -49,8 +49,15 @@ public class ConversationPullTool extends ToolBase {
 
     private final OpenImServerClient openImClient;
     private final boolean listMode; // true = list_conversations, false = read_conversation
+    // Optional: for RBAC permission check (P3). null = skip check (backward compatible).
+    private final AdminApiClient adminClient;
 
     public ConversationPullTool(OpenImServerClient openImClient, boolean listMode) {
+        this(openImClient, listMode, null);
+    }
+
+    public ConversationPullTool(
+            OpenImServerClient openImClient, boolean listMode, AdminApiClient adminClient) {
         super(
                 ToolBase.builder()
                         .name(listMode ? "list_conversations" : "read_conversation")
@@ -93,6 +100,7 @@ public class ConversationPullTool extends ToolBase {
                         .concurrencySafe(true));
         this.openImClient = openImClient;
         this.listMode = listMode;
+        this.adminClient = adminClient;
     }
 
     @Override
@@ -114,6 +122,11 @@ public class ConversationPullTool extends ToolBase {
                         runtimeUserId);
         if (userId == null || userId.isEmpty()) {
             return Mono.just(resultBlock(callId, "错误：无法确定用户ID。请在参数中指定 user_id。"));
+        }
+
+        // RBAC permission check (P3). Skip if adminClient not configured.
+        if (adminClient != null && !adminClient.checkPermission(userId, "*", getName())) {
+            return Mono.just(resultBlock(callId, "无权限调用此操作：" + getName()));
         }
 
         String opId = "pull-" + getName() + "-" + System.currentTimeMillis();

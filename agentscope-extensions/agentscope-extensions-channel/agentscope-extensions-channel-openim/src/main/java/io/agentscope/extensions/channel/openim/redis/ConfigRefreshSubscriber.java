@@ -15,6 +15,7 @@
  */
 package io.agentscope.extensions.channel.openim.redis;
 
+import io.agentscope.extensions.channel.openim.bot.ActionService;
 import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
@@ -50,6 +51,8 @@ public class ConfigRefreshSubscriber {
     private AgentBindingStore agentBindingStore;
     // Optional — same condition as agentBindingStore (AgentConfigStore is conditional).
     private AgentConfigStore agentConfigStore;
+    // Optional — same condition (ActionService is conditional). Invalidates the action RBAC cache.
+    private ActionService actionService;
 
     private volatile StatefulRedisPubSubConnection<String, String> pubSubConn;
 
@@ -67,6 +70,11 @@ public class ConfigRefreshSubscriber {
      */
     public void setAgentBindingStore(AgentBindingStore agentBindingStore) {
         this.agentBindingStore = agentBindingStore;
+    }
+
+    /** Optionally attaches the action service so its RBAC cache is invalidated on refresh. */
+    public void setActionService(ActionService actionService) {
+        this.actionService = actionService;
     }
 
     /**
@@ -128,6 +136,13 @@ public class ConfigRefreshSubscriber {
                 agentConfigStore.invalidateAll();
             } catch (Exception e) {
                 log.warn("agent config cache invalidate failed (pub/sub): {}", e.getMessage());
+            }
+        }
+        if (actionService != null) {
+            try {
+                actionService.invalidateAll();
+            } catch (Exception e) {
+                log.warn("action service cache invalidate failed (pub/sub): {}", e.getMessage());
             }
         }
     }

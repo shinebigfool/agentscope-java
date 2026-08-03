@@ -37,8 +37,14 @@ import reactor.core.publisher.Mono;
 public class InstallModelTool extends ToolBase {
 
     private final ModelInstallService modelInstallService;
+    // Optional: for RBAC permission check (P3). null = skip check (backward compatible).
+    private final AdminApiClient adminClient;
 
     public InstallModelTool(ModelInstallService modelInstallService) {
+        this(modelInstallService, null);
+    }
+
+    public InstallModelTool(ModelInstallService modelInstallService, AdminApiClient adminClient) {
         super(
                 ToolBase.builder()
                         .name("install_model")
@@ -49,6 +55,7 @@ public class InstallModelTool extends ToolBase {
                         .readOnly(true)
                         .concurrencySafe(true));
         this.modelInstallService = modelInstallService;
+        this.adminClient = adminClient;
     }
 
     @Override
@@ -58,6 +65,17 @@ public class InstallModelTool extends ToolBase {
 
         var ctx = param.getRuntimeContext();
         String askUserId = ctx != null ? ctx.getUserId() : null;
+
+        // RBAC permission check (P3). Only super_admin / org_admin should install models.
+        if (adminClient != null && askUserId != null && !askUserId.isBlank()) {
+            if (!adminClient.checkPermission(askUserId, "*", "install_model")) {
+                return Mono.just(
+                        new ToolResultBlock(
+                                callId,
+                                getName(),
+                                TextBlock.builder().text("无权限调用此操作：install_model").build()));
+            }
+        }
 
         String resultText;
         if (askUserId != null) {
