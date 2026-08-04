@@ -51,9 +51,17 @@ public class ActionExecutor {
     private final AdminApiClient adminClient; // RBAC check + action metadata lookup
     private final OkHttpClient http; // for calling external endpoints
     private final ObjectMapper mapper = new ObjectMapper();
+    // HITL confirmation for sensitivity=high actions. null when Redis is unavailable (HITL
+    // disabled — high actions execute without confirmation, same as pre-HITL behaviour).
+    private final HitlService hitlService;
 
     public ActionExecutor(AdminApiClient adminClient, Duration timeout) {
+        this(adminClient, timeout, null);
+    }
+
+    public ActionExecutor(AdminApiClient adminClient, Duration timeout, HitlService hitlService) {
         this.adminClient = adminClient;
+        this.hitlService = hitlService;
         this.http =
                 new OkHttpClient.Builder()
                         .callTimeout(timeout)
@@ -74,6 +82,7 @@ public class ActionExecutor {
     public String execute(String userId, String actionName, String inputJson) {
         // ① Second-pass RBAC: resolve user's real org_id (for path 3: org_action).
         // "*" (global) only checks paths 1+2; real org_id also checks path 3 (org_action).
+        // MUST come before HITL — never make a user confirm an action they lack permission for.
         String orgId = adminClient.getUserOrgId(userId);
         if (!adminClient.checkPermission(userId, orgId, actionName)) {
             log.warn("action permission denied; user={} action={}", userId, actionName);
@@ -86,16 +95,55 @@ public class ActionExecutor {
             return "{\"error\":\"操作不存在或已停用：" + escape(actionName) + "\"}";
         }
 
+        // ②.5 HITL: sensitivity=high actions require explicit user confirmation before execution.
+        // Phase 1 (intercept): no matching pending → write pending, return hitl_pending so the
+        // LLM sends a confirmation card. Phase 2 (execute): matching pending exists → fall through
+        // to ③. See HITL design doc §3.1 for the three-phase lifecycle.
+        boolean needHitl = hitlService != null && "high".equalsIgnoreCase(action.sensitivity());
+        if (needHitl && !hitlService.hasMatchingPending(userId, actionName, inputJson)) {
+            hitlService.setPending(userId, actionName, inputJson, resolveBotUserId());
+            log.info(
+                    "HITL intercepted; user={} action={} sensitivity=high — pending written",
+                    userId,
+                    actionName);
+            return "{\"hitl_pending\":true,\"action\":\""
+                    + escape(actionName)
+                    + "\",\"message\":\"此操作为高危操作，需要用户确认后才能执行。"
+                    + "请立即用 send_card 工具发送一张确认卡片给用户"
+                    + "（根据操作类型选择 confirm/form/select），"
+                    + "然后等待用户通过卡片确认。不要重复调用此操作。\"}";
+        }
+
         // ③ Invoke the real external endpoint.
         try {
-            return invokeExternal(action, inputJson);
+            String result = invokeExternal(action, inputJson);
+            // Phase 3 (release): after execution (success), delete the pending marker so the next
+            // high-sensitivity call requires its own confirmation. Released on failure too (catch
+            // block) — re-confirmation is safer than retrying on a stale confirmation.
+            if (needHitl) {
+                hitlService.releasePending(userId, actionName);
+            }
+            return result;
         } catch (Exception e) {
+            if (needHitl) {
+                hitlService.releasePending(userId, actionName);
+            }
             log.error(
                     "external action call failed; action={} user={} err={}",
                     actionName,
                     userId,
                     e.getMessage());
             return "{\"error\":\"调用失败：" + escape(e.getMessage()) + "\"}";
+        }
+    }
+
+    /** Best-effort botUserId for audit logging in HitlService (not security-critical). */
+    private String resolveBotUserId() {
+        try {
+            var task = io.agentscope.extensions.channel.openim.OpenImChannel.currentTask();
+            return task != null ? task.getReceiveUserid() : "";
+        } catch (Throwable t) {
+            return "";
         }
     }
 

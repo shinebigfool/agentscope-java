@@ -36,8 +36,10 @@ import reactor.core.publisher.Mono;
  * contentType. The card is purely a UI artifact — when the user submits, the data is sent
  * back as a plain text message into the same conversation, and the LLM continues processing.
  *
- * <p>The card carries {@code bot_user_id} + {@code recv_user_id} so the callback endpoint
- * (admin-api /api/card-interaction) knows which conversation to inject the reply into.
+ * <p>The card carries {@code send_userid} + {@code receive_userid} so the callback endpoint
+ * (admin-api /api/card-interaction) knows which conversation to inject the reply into. The field
+ * names follow OpenIM message direction: {@code send_userid} = the user who clicks the card,
+ * {@code receive_userid} = the bot that owns the conversation.
  *
  * <p>Three card types:
  *
@@ -168,12 +170,17 @@ public class SendCardTool extends ToolBase {
         String title = (String) input.getOrDefault("title", "");
         String text = (String) input.getOrDefault("text", "");
 
-        // Build card JSON — no action/data, just UI structure + conversation routing info
+        // Build card JSON — no action/data, just UI structure + conversation routing info.
+        // Field names follow OpenIM message direction (send_id/recv_id): the card carries
+        // send_userid (= the user who will click the card) and receive_userid (= the bot that
+        // owns the conversation), so the front-end can submit them directly to
+        // /api/card-interaction
+        // without renaming.
         Map<String, Object> card = new HashMap<>();
         card.put("card_type", cardType);
         card.put("card_id", UUID.randomUUID().toString().replace("-", "").substring(0, 16));
-        card.put("bot_user_id", botUserId);
-        card.put("recv_user_id", recvUserId);
+        card.put("send_userid", recvUserId);
+        card.put("receive_userid", botUserId);
         card.put("title", title);
         card.put("text", text);
 

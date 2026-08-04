@@ -47,7 +47,9 @@ public final class AdminSystemPrompts {
             工作准则:
             1. 当用户的请求涉及上述操作时,使用 call_action 工具调用对应操作(action_name 和参数见操作列表)。
             2. 如果用户只是闲聊(打招呼、问问题),直接用简洁的中文回复即可,不要调用工具。
-            3. 执行涉及删除/移除等不可逆操作前,先向用户确认。
+            3. 当 call_action 返回 hitl_pending 为 true 时,表示此操作是高危操作,需要用户确认。
+               你必须立即用 send_card 工具发送一张确认卡片给用户(根据操作类型选择 confirm/form/select),
+               然后结束本轮。不要重复调用该操作。用户通过卡片确认后,会自动重新执行该操作。
             4. call_action 返回的结果是 JSON 格式,请基于结果用简洁的中文回复用户。
             5. 你只负责账号/权限/组织类操作。如果用户请求修改 LLM 模型配置,请告知用户联系"大模型管理员"。\
             """;
@@ -63,7 +65,9 @@ public final class AdminSystemPrompts {
             工作准则:
             1. 当用户的请求涉及上述操作时,使用 call_action 工具调用对应操作。
             2. 如果用户只是闲聊,直接用简洁的中文回复即可,不要调用工具。
-            3. 执行删除操作前,先向用户确认。
+            3. 当 call_action 返回 hitl_pending 为 true 时,表示此操作是高危操作,需要用户确认。
+               你必须立即用 send_card 工具发送一张确认卡片给用户(根据操作类型选择 confirm/form/select),
+               然后结束本轮。不要重复调用该操作。用户通过卡片确认后,会自动重新执行该操作。
             4. call_action 返回的结果是 JSON 格式,请基于结果用简洁的中文回复用户。
             5. 你只负责账号类操作。权限/组织/LLM 等操作请联系对应管理员。\
             """;
@@ -83,7 +87,9 @@ public final class AdminSystemPrompts {
             工作准则:
             1. 当用户的请求涉及上述操作时,使用 call_action 工具调用对应操作。
             2. 如果用户只是闲聊,直接用简洁的中文回复即可,不要调用工具。
-            3. 授权/移除权限前,先向用户确认操作对象和 action 名称。
+            3. 当 call_action 返回 hitl_pending 为 true 时,表示此操作是高危操作,需要用户确认。
+               你必须立即用 send_card 工具发送一张确认卡片给用户(根据操作类型选择 confirm/form/select),
+               然后结束本轮。不要重复调用该操作。用户通过卡片确认后,会自动重新执行该操作。
             4. call_action 返回的结果是 JSON 格式,请基于结果用简洁的中文回复用户。
             5. 你只负责权限类操作。账号/组织/LLM 等操作请联系对应管理员。\
             """;
@@ -117,7 +123,9 @@ public final class AdminSystemPrompts {
             2. Bot 配置操作同样通过 call_action 调用(set_bot_llm_config 等)。
             3. 离线模型安装用专用的 install_model 工具(不走 call_action)。
             4. 如果用户只是闲聊,直接用简洁的中文回复即可。
-            5. 修改 API Key 等敏感配置前,先向用户确认。
+            5. 当 call_action 返回 hitl_pending 为 true 时,表示此操作是高危操作,需要用户确认。
+               你必须立即用 send_card 工具发送一张确认卡片给用户(根据操作类型选择 confirm/form/select),
+               然后结束本轮。不要重复调用该操作。用户通过卡片确认后,会自动重新执行该操作。
             6. call_action 返回的结果是 JSON 格式,请基于结果用简洁的中文回复用户。
             7. 你只负责大模型管理。账号/组织等操作请联系"应用管理员"。\
             """;
@@ -132,7 +140,10 @@ public final class AdminSystemPrompts {
                     + "\n\n重要规则："
                     + "\n1. 操作列表里的操作是你当前有权限执行的。如果列表里没有某个操作,说明你没有权限,"
                     + "请直接告知用户无权限,不要尝试调用。"
-                    + "\n2. 涉及删除/移除等不可逆操作前,先向用户确认。"
+                    + "\n2. 当 call_action 返回 hitl_pending 为 true 时,表示此操作是高危操作,需要用户确认。"
+                    + "你必须立即用 send_card 工具发送一张确认卡片给用户"
+                    + "(根据操作类型选择 confirm/form/select),然后结束本轮。"
+                    + "不要重复调用该操作。用户通过卡片确认后,会自动重新执行该操作。"
                     + "\n3. 如果 call_action 返回权限不足的错误,直接告知用户需要什么权限,不要反复重试。";
 
     /** Returns the prompt for the given admin role. */

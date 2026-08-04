@@ -34,6 +34,7 @@ import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import io.agentscope.extensions.channel.openim.tool.ActionExecutor;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import io.agentscope.extensions.channel.openim.tool.CallActionTool;
+import io.agentscope.extensions.channel.openim.tool.HitlService;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImWebhookController;
 import io.lettuce.core.RedisClient;
@@ -231,12 +232,28 @@ public class OpenImChannelAutoConfiguration {
     }
 
     /**
-     * Executes external actions: second-pass RBAC + invokes the real HTTP endpoint.
+     * HITL confirmation state (Redis-backed). Created only when a Redis connection is available;
+     * absent → {@link ActionExecutor} runs without HITL (high-sensitivity actions execute without
+     * confirmation, same as pre-HITL behaviour).
+     */
+    @Bean
+    @ConditionalOnBean({AdminApiClient.class, StatefulRedisConnection.class})
+    public HitlService openimHitlService(StatefulRedisConnection<String, String> redisConn) {
+        log.info(
+                "hitl service ready (Redis-backed, sensitivity=high actions require confirmation)");
+        return new HitlService(redisConn);
+    }
+
+    /**
+     * Executes external actions: second-pass RBAC + HITL confirmation + invokes the real HTTP
+     * endpoint. When a {@link HitlService} bean exists (Redis available), high-sensitivity actions
+     * are intercepted for user confirmation; otherwise they execute directly.
      */
     @Bean
     @ConditionalOnBean(AdminApiClient.class)
-    public ActionExecutor openimActionExecutor(AdminApiClient adminApiClient) {
-        return new ActionExecutor(adminApiClient, Duration.ofSeconds(30));
+    public ActionExecutor openimActionExecutor(
+            AdminApiClient adminApiClient, @Autowired(required = false) HitlService hitlService) {
+        return new ActionExecutor(adminApiClient, Duration.ofSeconds(30), hitlService);
     }
 
     /**

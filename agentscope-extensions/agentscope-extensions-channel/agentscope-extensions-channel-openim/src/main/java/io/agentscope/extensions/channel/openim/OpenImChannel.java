@@ -229,7 +229,7 @@ public class OpenImChannel implements Channel {
     }
 
     /** Returns the bot directory for tools to resolve nicknames. */
-    public static io.agentscope.extensions.channel.openim.bot.BotDirectory getBotDirectory() {
+    public static BotDirectory getBotDirectory() {
         OpenImChannel ch = INSTANCE;
         return ch != null ? ch.botDirectory : null;
     }
@@ -266,7 +266,8 @@ public class OpenImChannel implements Channel {
         // Mark the inbound single-chat message as read BEFORE the reply, so the bot's unread
         // badge stays clean and the bot's own reply (which bumps the seq) doesn't lag hasReadSeq.
         if (task.isSingleChat() && task.getSeq() > 0) {
-            String convId = genSingleChatConversationId(task.getReceiveUserid(), task.getSendUserid());
+            String convId =
+                    genSingleChatConversationId(task.getReceiveUserid(), task.getSendUserid());
             try {
                 adminClient.markConversationAsRead(
                         task.getReceiveUserid(), convId, task.getSeq(), task.getOperationId());
@@ -564,13 +565,19 @@ public class OpenImChannel implements Channel {
                     ex);
         } else {
             adminClient.sendTextMsgToGroup(
-                    task.getReceiveUserid(), nickname, task.getGroupId(), text, task.getOperationId());
+                    task.getReceiveUserid(),
+                    nickname,
+                    task.getGroupId(),
+                    text,
+                    task.getOperationId());
         }
         log.info(
                 "reply sent; task={} op={} target={}",
                 task.getTaskId(),
                 task.getOperationId(),
-                task.isSingleChat() ? "user:" + task.getSendUserid() : "group:" + task.getGroupId());
+                task.isSingleChat()
+                        ? "user:" + task.getSendUserid()
+                        : "group:" + task.getGroupId());
     }
 
     /**
