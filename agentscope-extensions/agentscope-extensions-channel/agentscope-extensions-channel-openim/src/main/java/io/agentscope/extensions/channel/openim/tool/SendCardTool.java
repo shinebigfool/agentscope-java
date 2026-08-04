@@ -27,8 +27,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-import io.agentscope.harness.agent.gateway.MsgContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -51,10 +49,12 @@ import reactor.core.publisher.Mono;
  */
 public class SendCardTool extends ToolBase {
 
-    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(SendCardTool.class);
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger(SendCardTool.class);
     private static final ObjectMapper mapper = new ObjectMapper();
     private final OpenImServerClient openImClient;
     private static final Logger log = LoggerFactory.getLogger(SendCardTool.class);
+
     public SendCardTool(OpenImServerClient openImClient) {
         super(
                 ToolBase.builder()
@@ -75,32 +75,70 @@ public class SendCardTool extends ToolBase {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
         Map<String, Object> props = new HashMap<>();
-        props.put("card_type", Map.of(
-                "type", "string",
-                "description", "卡片类型: confirm(确认按钮)/form(表单)/select(选择)",
-                "enum", List.of("confirm", "form", "select")));
+        props.put(
+                "card_type",
+                Map.of(
+                        "type", "string",
+                        "description", "卡片类型: confirm(确认按钮)/form(表单)/select(选择)",
+                        "enum", List.of("confirm", "form", "select")));
         props.put("title", Map.of("type", "string", "description", "卡片标题"));
         props.put("text", Map.of("type", "string", "description", "卡片描述文本"));
-        props.put("buttons", Map.of(
-                "type", "array",
-                "description", "confirm类型: 按钮列表",
-                "items", Map.of("type", "object", "properties", Map.of(
-                        "id", Map.of("type", "string", "description", "按钮ID"),
-                        "label", Map.of("type", "string", "description", "按钮文字")))));
-        props.put("fields", Map.of(
-                "type", "array",
-                "description", "form类型: 表单字段",
-                "items", Map.of("type", "object", "properties", Map.of(
-                        "id", Map.of("type", "string"),
-                        "label", Map.of("type", "string"),
-                        "type", Map.of("type", "string", "description", "text/datetime/number"),
-                        "required", Map.of("type", "boolean")))));
-        props.put("options", Map.of(
-                "type", "array",
-                "description", "select类型: 选项列表",
-                "items", Map.of("type", "object", "properties", Map.of(
-                        "id", Map.of("type", "string"),
-                        "label", Map.of("type", "string")))));
+        props.put(
+                "buttons",
+                Map.of(
+                        "type", "array",
+                        "description", "confirm类型: 按钮列表",
+                        "items",
+                                Map.of(
+                                        "type",
+                                        "object",
+                                        "properties",
+                                        Map.of(
+                                                "id",
+                                                        Map.of(
+                                                                "type",
+                                                                "string",
+                                                                "description",
+                                                                "按钮ID"),
+                                                "label",
+                                                        Map.of(
+                                                                "type",
+                                                                "string",
+                                                                "description",
+                                                                "按钮文字")))));
+        props.put(
+                "fields",
+                Map.of(
+                        "type", "array",
+                        "description", "form类型: 表单字段",
+                        "items",
+                                Map.of(
+                                        "type",
+                                        "object",
+                                        "properties",
+                                        Map.of(
+                                                "id", Map.of("type", "string"),
+                                                "label", Map.of("type", "string"),
+                                                "type",
+                                                        Map.of(
+                                                                "type",
+                                                                "string",
+                                                                "description",
+                                                                "text/datetime/number"),
+                                                "required", Map.of("type", "boolean")))));
+        props.put(
+                "options",
+                Map.of(
+                        "type", "array",
+                        "description", "select类型: 选项列表",
+                        "items",
+                                Map.of(
+                                        "type",
+                                        "object",
+                                        "properties",
+                                        Map.of(
+                                                "id", Map.of("type", "string"),
+                                                "label", Map.of("type", "string")))));
         schema.put("properties", props);
         schema.put("required", List.of("card_type", "title", "text"));
         return schema;
@@ -175,10 +213,14 @@ public class SendCardTool extends ToolBase {
             if (task != null) {
                 var bd = io.agentscope.extensions.channel.openim.OpenImChannel.getBotDirectory();
                 if (bd != null) {
-                    botNickname = bd.getBot(botUserId)
-                            .map(io.agentscope.extensions.channel.openim.bot.BotDirectory.BotInfo::nickname)
-                            .filter(n -> n != null && !n.isEmpty())
-                            .orElse(botUserId);
+                    botNickname =
+                            bd.getBot(botUserId)
+                                    .map(
+                                            io.agentscope.extensions.channel.openim.bot.BotDirectory
+                                                            .BotInfo
+                                                    ::nickname)
+                                    .filter(n -> n != null && !n.isEmpty())
+                                    .orElse(botUserId);
                 }
             }
             openImClient.sendCardMsg(botUserId, botNickname, recvUserId, cardJson, opId, null);
@@ -186,10 +228,9 @@ public class SendCardTool extends ToolBase {
             if (task != null) {
                 task.setCardSent(true);
             }
-            return Mono.just(resultBlock(
-                    callId,
-                    "卡片已发送给用户（" + cardType + "：" + title
-                            + "）。等待用户交互后你将收到提交内容。"));
+            return Mono.just(
+                    resultBlock(
+                            callId, "卡片已发送给用户（" + cardType + "：" + title + "）。等待用户交互后你将收到提交内容。"));
         } catch (Exception e) {
             return Mono.just(resultBlock(callId, "发送卡片失败：" + e.getMessage()));
         }

@@ -30,7 +30,6 @@ import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
-import io.agentscope.extensions.channel.openim.tool.SendCardTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import io.agentscope.harness.agent.gateway.Gateway;

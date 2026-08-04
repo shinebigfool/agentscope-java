@@ -16,6 +16,7 @@
 package io.agentscope.extensions.channel.openim.bot;
 
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
+import io.agentscope.extensions.channel.openim.tool.AdminApiClient.UserPermissions;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,14 +25,23 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Resolves a user's available external actions (name + description + example) via admin-api RBAC,
- * with a short-TTL in-process cache.
+ * with a two-tier in-process cache.
  *
- * <p>Flow: {@code listUserPermissions(userId)} → action_id list → {@code listActionsBatch(ids)}
- * → action metadata. The metadata is what gets injected into the system prompt by {@code
- * RbacActionMiddleware}.
+ * <p>Two queries are involved per (A→B) resolution, kept separate on purpose so each layer can be
+ * cached and reused independently:
  *
- * <p>Caching: admin-api is queried at most once per 5 minutes per user. {@code invalidateAll()}
- * should be called when the action table or role assignments change (via ConfigRefreshSubscriber).
+ * <ol>
+ *   <li><b>Permission query</b> ({@code GET /api/user/:uid/permissions}): returns A's allowed
+ *       action_ids + hasWildcard. This depends on A only, so it is cached at <b>A granularity</b>
+ *       — the same A talking to different B's reuses one entry.
+ *   <li><b>Metadata + ownership query</b> ({@code GET /api/action/batch}): returns the A∩B
+ *       intersection metadata (A's ids ∩ B's ownership). This depends on both A and B, so it is
+ *       cached at <b>(A|B) session granularity</b>.
+ * </ol>
+ *
+ * <p>Net effect: when A switches from B1 to B2, layer 1 hits and only layer 2 re-runs. {@code
+ * invalidateAll()} should be called when the action table or role assignments change (via
+ * ConfigRefreshSubscriber).
  */
 public class ActionService {
 
@@ -39,70 +49,89 @@ public class ActionService {
     private static final Duration TTL = Duration.ofMinutes(5);
 
     private final AdminApiClient adminClient;
-    private final ConcurrentHashMap<String, CachedActions> cache = new ConcurrentHashMap<>();
+
+    /** Layer 1: A's permission resolution, keyed by userId. */
+    private final ConcurrentHashMap<String, CachedPerms> permsCache = new ConcurrentHashMap<>();
+
+    /** Layer 2: final A∩B metadata, keyed by "userId|recvUserId". */
+    private final ConcurrentHashMap<String, CachedActions> actionsCache = new ConcurrentHashMap<>();
 
     public ActionService(AdminApiClient adminClient) {
         this.adminClient = adminClient;
     }
 
     /**
-     * Returns the user's allowed actions with metadata, filtered by RBAC and enabled status.
+     * Returns the user's allowed actions with metadata, filtered by RBAC and enabled status, and
+     * further narrowed by the receiver B's ownership (the A∩B intersection).
      *
      * @param userId the caller (= OpenIM askUserId)
+     * @param recvUserId the bot/receiver whose ownership filters the set; may be null
      * @return action metadata list (may be empty); never null
      */
-    public List<ActionMeta> listAllowedActions(String userId) {
+    public List<ActionMeta> listAllowedActions(String userId, String recvUserId) {
+        String sessionKey = userId + "|" + (recvUserId != null ? recvUserId : "");
         long now = System.currentTimeMillis();
-        CachedActions hit = cache.get(userId);
+
+        // L2: session-granular final result.
+        CachedActions l2 = actionsCache.get(sessionKey);
+        if (l2 != null && now - l2.timestamp < TTL.toMillis()) {
+            return l2.actions;
+        }
+
+        // L1: A's permission resolution (reused across all B's for this A).
+        CachedPerms perms = resolvePerms(userId, now);
+
+        // L2 miss → run the metadata + ownership query.
+        List<ActionMeta> actions;
+        if (perms.hasWildcard) {
+            // Superuser: all actions, narrowed by B's ownership.
+            actions = adminClient.listActionsBatch(null, true, recvUserId);
+        } else {
+            if (perms.actionIds.isEmpty()) {
+                actions = List.of();
+            } else {
+                actions = adminClient.listActionsBatch(perms.actionIds, true, recvUserId);
+            }
+        }
+        actionsCache.put(sessionKey, new CachedActions(actions, now));
+        return actions;
+    }
+
+    /**
+     * Resolves A's permission set with an A-keyed cache. Falls back to an empty/non-wildcard result
+     * on error (not cached, so the next call retries).
+     */
+    private CachedPerms resolvePerms(String userId, long now) {
+        CachedPerms hit = permsCache.get(userId);
         if (hit != null && now - hit.timestamp < TTL.toMillis()) {
-            return hit.actions;
+            return hit;
         }
         try {
-            // ① Resolve user's real org_id for RBAC (path 3: org_action needs real org).
-            String orgId = adminClient.getUserOrgId(userId);
-            List<String> actionIds = adminClient.listUserPermissions(userId, orgId);
-
-            // Check if user has wildcard "*" (superuser).
-            boolean hasWildcard = adminClient.hasWildcard(userId, orgId);
-
-            // Filter out wildcard "*" — it's a superuser marker, not a real action.
-            if (actionIds != null) {
-                actionIds = actionIds.stream().filter(a -> !"*".equals(a)).toList();
-            } else {
-                actionIds = List.of();
-            }
-
-            // ② Fetch action metadata.
-            List<ActionMeta> actions;
-            if (hasWildcard) {
-                // Superuser: return all enabled actions (not filtered by specific action_ids).
-                actions = adminClient.listActionsBatch(null, true);
-            } else {
-                if (actionIds.isEmpty()) {
-                    List<ActionMeta> empty = List.of();
-                    cache.put(userId, new CachedActions(empty, now));
-                    return empty;
-                }
-                // Normal user: fetch metadata only for their allowed action_ids.
-                actions = adminClient.listActionsBatch(actionIds, true);
-            }
-            cache.put(userId, new CachedActions(actions, now));
-            return actions;
+            UserPermissions perms = adminClient.getUserPermissions(userId);
+            List<String> ids =
+                    perms.actions() != null
+                            ? perms.actions().stream().filter(a -> !"*".equals(a)).toList()
+                            : List.of();
+            CachedPerms cached = new CachedPerms(ids, perms.hasWildcard(), now);
+            permsCache.put(userId, cached);
+            return cached;
         } catch (Exception e) {
             log.warn(
-                    "listAllowedActions failed (returning empty); user={} err={}",
+                    "resolvePerms failed (returning empty); user={} err={}",
                     userId,
                     e.getMessage());
-            // On error, don't cache so the next call retries.
-            return List.of();
+            return new CachedPerms(List.of(), false, now);
         }
     }
 
-    /** Clears the cache. Called by ConfigRefreshSubscriber on a refresh notification. */
+    /** Clears both cache layers. Called by ConfigRefreshSubscriber on a refresh notification. */
     public void invalidateAll() {
-        cache.clear();
-        log.debug("action service cache invalidated");
+        permsCache.clear();
+        actionsCache.clear();
+        log.debug("action service caches invalidated (perms + actions)");
     }
+
+    private record CachedPerms(List<String> actionIds, boolean hasWildcard, long timestamp) {}
 
     private record CachedActions(List<ActionMeta> actions, long timestamp) {}
 }

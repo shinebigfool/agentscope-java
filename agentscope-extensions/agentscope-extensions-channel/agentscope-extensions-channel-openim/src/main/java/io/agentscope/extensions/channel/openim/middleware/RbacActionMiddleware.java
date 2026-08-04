@@ -51,13 +51,24 @@ public class RbacActionMiddleware implements MiddlewareBase {
     public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String currentPrompt) {
         String userId = ctx != null ? ctx.getUserId() : null;
         if (userId == null || userId.isBlank()) {
-            // No user context (shouldn't happen in channel-openim, but be defensive) — don't
-            // inject.
             return Mono.just(currentPrompt);
         }
+        // Extract recvUserId (botUserId) from gateKey:
+        // "direct:openim-channel:<botUserId>:<askUserId>"
+        // or from msgContext stored in RuntimeContext.
+        String recvUserId = null;
+        String gateKey = ctx.get("gateKey");
+        if (gateKey != null) {
+            // gateKey format from OpenImChannel: "direct:openim-channel:<botUserId>:<askUserId>"
+            // Extract the botUserId (3rd segment after splitting by ":")
+            String[] parts = gateKey.split(":");
+            if (parts.length >= 3) {
+                recvUserId = parts[2];
+            }
+        }
 
-        // Blocking RBAC query off the calling thread.
-        return Mono.fromCallable(() -> actionService.listAllowedActions(userId))
+        final String finalRecvUserId = recvUserId;
+        return Mono.fromCallable(() -> actionService.listAllowedActions(userId, finalRecvUserId))
                 .subscribeOn(Schedulers.boundedElastic())
                 .map(
                         actions -> {

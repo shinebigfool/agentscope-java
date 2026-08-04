@@ -21,7 +21,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.extensions.channel.openim.bot.ActionMeta;
 import java.io.IOException;
 import java.time.Duration;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -230,14 +234,16 @@ public class AdminApiClient {
      * @param enabledOnly if true, admin-api only returns enabled actions
      * @return list of action metadata (may be empty)
      */
-    public List<ActionMeta> listActionsBatch(List<String> actionIds, boolean enabledOnly) {
+    public List<ActionMeta> listActionsBatch(
+            List<String> actionIds, boolean enabledOnly, String recvUserID) {
         try {
-            // actionIds=null means "all actions" (for superuser wildcard). Otherwise filter by ids.
             Map<String, Object> query = new HashMap<>();
             if (actionIds != null && !actionIds.isEmpty()) {
                 query.put("ids", String.join(",", actionIds));
             }
             query.put("enabled_only", String.valueOf(enabledOnly));
+            // 归属过滤:admin-api 内部用 recv_user_id 查 B 的组织,做归属并集
+            query.put("recv_user_id", recvUserID != null ? recvUserID : "");
             String data = call("GET", "/api/action/batch", query, null, null);
             JsonNode node = mapper.readTree(data);
             JsonNode list = node.path("list");
@@ -256,50 +262,46 @@ public class AdminApiClient {
     }
 
     /**
-     * Lists a user's allowed action_ids via {@code GET /api/user/:uid/permissions} (existing RBAC
-     * API). Returns the raw action_id strings (may include "*" wildcard for superusers).
-     */
-    public List<String> listUserPermissions(String userId) {
-        return listUserPermissions(userId, null);
-    }
-
-    /**
-     * Lists a user's allowed action_ids, optionally filtered by org. When {@code orgId} is
-     * non-null, admin-api uses {@code ListUserPermissionsByOrg} (三路径合并: 角色 + 白名单).
+     * One-shot permission resolution: a single {@code GET /api/user/:uid/permissions} request that
+     * returns the user's allowed action_ids, the wildcard flag, and the org_id admin-api actually
+     * used (auto-resolved from last_used when no org_id is passed).
+     *
+     * <p>This replaces the former 3-call sequence ({@code getUserOrgId} + {@code listUserPermissions}
+     * + {@code hasWildcard}). Not passing {@code org_id} makes admin-api auto-resolve the org from
+     * the user's most-recently-used org (sorted by {@code last_used} DESC), and it echoes back that
+     * resolved {@code org_id} so callers that need it (e.g. ActionExecutor's second-pass RBAC) can
+     * reuse it.
      *
      * @param userId the caller's userId
-     * @param orgId optional org scope ("*" = global); null = legacy cross-org union
+     * @return a {@link UserPermissions} record; never null (errors yield an empty/false result)
      */
-    public List<String> listUserPermissions(String userId, String orgId) {
+    public UserPermissions getUserPermissions(String userId) {
         try {
-            Map<String, Object> query = null;
-            if (orgId != null) {
-                query = Map.of("org_id", orgId);
-            }
-            String data = call("GET", "/api/user/" + userId + "/permissions", query, null, null);
+            String data = call("GET", "/api/user/" + userId + "/permissions", null, null, null);
             JsonNode node = mapper.readTree(data);
-            JsonNode actions = node.path("actions");
-            if (!actions.isArray()) {
-                return List.of();
+            JsonNode actionsNode = node.path("actions");
+            List<String> actions = new ArrayList<>();
+            if (actionsNode.isArray()) {
+                for (JsonNode a : actionsNode) {
+                    actions.add(a.asText());
+                }
             }
-            List<String> result = new ArrayList<>();
-            for (JsonNode a : actions) {
-                result.add(a.asText());
-            }
-            return result;
+            boolean hasWildcard = node.path("hasWildcard").asBoolean(false);
+            String orgId = node.path("org_id").asText("");
+            return new UserPermissions(actions, hasWildcard, orgId);
         } catch (Exception e) {
-            log.warn(
-                    "listUserPermissions failed; user={} org={} err={}",
-                    userId,
-                    orgId,
-                    e.getMessage());
-            return List.of();
+            log.warn("getUserPermissions failed; user={} err={}", userId, e.getMessage());
+            return new UserPermissions(List.of(), false, "");
         }
     }
 
+    /** Result of {@link #getUserPermissions(String)} — actions + wildcard flag + resolved org_id. */
+    public record UserPermissions(List<String> actions, boolean hasWildcard, String orgId) {}
+
     /**
-     * Gets the user's first org_id via {@code GET /api/user/:uid/orgs}. Returns the first org_id
-     * found, or "*" if the user is not in any org (fallback to global).
+     * Gets the user's last-used org_id via {@code GET /api/user/:uid/orgs}. Admin-API returns orgs
+     * sorted by last_used DESC (most recently selected first), so we just take the first one.
+     * Falls back to "*" if the user is not in any org.
      */
     public String getUserOrgId(String userId) {
         try {
@@ -315,26 +317,7 @@ public class AdminApiClient {
         } catch (Exception e) {
             log.warn("getUserOrgId failed; user={} err={}", userId, e.getMessage());
         }
-        return "*"; // fallback to global
-    }
-
-    /**
-     * Checks if the user has wildcard "*" permission (superuser) via {@code GET
-     * /api/user/:uid/permissions}. Returns the {@code hasWildcard} field from the response.
-     */
-    public boolean hasWildcard(String userId, String orgId) {
-        try {
-            Map<String, Object> query = null;
-            if (orgId != null) {
-                query = Map.of("org_id", orgId);
-            }
-            String data = call("GET", "/api/user/" + userId + "/permissions", query, null, null);
-            JsonNode node = mapper.readTree(data);
-            return node.path("hasWildcard").asBoolean(false);
-        } catch (Exception e) {
-            log.warn("hasWildcard failed; user={} err={}", userId, e.getMessage());
-            return false;
-        }
+        return "*";
     }
 
     /** Raised when an admin-api call fails (non-zero errCode or HTTP/parse error). */

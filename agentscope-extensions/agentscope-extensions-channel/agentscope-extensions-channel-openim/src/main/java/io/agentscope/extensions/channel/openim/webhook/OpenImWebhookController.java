@@ -97,8 +97,10 @@ public class OpenImWebhookController {
                             bot.adminRole(),
                             false); // not from auto-reply
             enqueue(task, operationId, "inject-" + operationId);
-            log.info("inject task enqueued; bot={} user={} text={}",
-                    req.botUserId, req.userId,
+            log.info(
+                    "inject task enqueued; bot={} user={} text={}",
+                    req.botUserId,
+                    req.userId,
                     req.text.length() > 80 ? req.text.substring(0, 80) + "..." : req.text);
             return ack();
         } catch (Exception e) {

@@ -469,7 +469,8 @@ public class OpenImServerClient {
         body.put("senderNickname", senderNickname);
         body.put("sessionType", sessionType);
         body.put("contentType", OpenImConstants.CONTENT_TYPE_CUSTOM);
-        // open-im CustomElem requires {"data":"<string>"} — the card JSON goes inside data as a string.
+        // open-im CustomElem requires {"data":"<string>"} — the card JSON goes inside data as a
+        // string.
         ObjectNode customElem = mapper.createObjectNode();
         customElem.put("data", cardJson);
         customElem.put("description", "interactive_card");
