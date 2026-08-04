@@ -157,7 +157,7 @@ public class SendCardTool extends ToolBase {
 
         // bot_user_id: from the current task (set by OpenImChannel.dispatchTask).
         OpenImTask task = OpenImChannel.currentTask();
-        String botUserId = task != null ? task.getBotUserId() : "";
+        String botUserId = task != null ? task.getReceiveUserid() : "";
         LOGGER.info("send_card: botUserId={} recvUserId={}", botUserId, recvUserId);
         if (botUserId.isEmpty()) {
             return Mono.just(resultBlock(callId, "错误：无法确定AI助手ID。"));

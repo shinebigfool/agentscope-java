@@ -16,6 +16,7 @@
 package io.agentscope.extensions.channel.openim.webhook;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
@@ -78,9 +79,9 @@ public class OpenImWebhookController {
     @PostMapping("/injectMessage")
     public Map<String, Object> handleInject(@RequestBody InjectReq req) {
         try {
-            BotDirectory.BotInfo bot = botDirectory.getBot(req.botUserId).orElse(null);
+            BotDirectory.BotInfo bot = botDirectory.getBot(req.receiveUserid).orElse(null);
             if (bot == null) {
-                log.warn("inject: unknown bot {}", req.botUserId);
+                log.warn("inject: unknown bot {}", req.receiveUserid);
                 return ack();
             }
             String operationId = "inject-" + System.currentTimeMillis();
@@ -88,9 +89,9 @@ public class OpenImWebhookController {
                     OpenImTask.single(
                             "inject-" + operationId,
                             operationId,
-                            req.botUserId,
-                            req.userId,
-                            req.userNickname != null ? req.userNickname : req.userId,
+                            req.receiveUserid,
+                            req.sendUserid,
+                            req.userNickname != null ? req.userNickname : req.sendUserid,
                             req.text,
                             0, // seq=0: skip mark-read (no real open-im message)
                             bot.botType(),
@@ -98,9 +99,9 @@ public class OpenImWebhookController {
                             false); // not from auto-reply
             enqueue(task, operationId, "inject-" + operationId);
             log.info(
-                    "inject task enqueued; bot={} user={} text={}",
-                    req.botUserId,
-                    req.userId,
+                    "inject task enqueued; recv={} send={} text={}",
+                    req.receiveUserid,
+                    req.sendUserid,
                     req.text.length() > 80 ? req.text.substring(0, 80) + "..." : req.text);
             return ack();
         } catch (Exception e) {
@@ -109,10 +110,26 @@ public class OpenImWebhookController {
         }
     }
 
-    /** Request body for /injectMessage. */
+    /**
+     * Request body for /injectMessage.
+     *
+     * <p>Field names follow the OpenIM message direction (anchored to {@code send_id}/{@code
+     * recv_id}):
+     *
+     * <ul>
+     *   <li>{@code send_userid} = OpenIM {@code send_id} = the user who clicks the card (formerly
+     *       {@code userId})
+     *   <li>{@code receive_userid} = OpenIM {@code recv_id} = the bot that owns the conversation
+     *       (formerly {@code botUserId})
+     * </ul>
+     */
     public static class InjectReq {
-        public String botUserId;
-        public String userId;
+        @JsonProperty("send_userid")
+        public String sendUserid;
+
+        @JsonProperty("receive_userid")
+        public String receiveUserid;
+
         public String userNickname;
         public String text;
     }
@@ -246,8 +263,8 @@ public class OpenImWebhookController {
                     "task enqueued; task={} op={} bot={} asker={} serverMsgId={}",
                     task.getTaskId(),
                     operationId,
-                    task.getBotUserId(),
-                    task.getAskUserId(),
+                    task.getReceiveUserid(),
+                    task.getSendUserid(),
                     serverMsgId);
         } catch (Exception e) {
             // Enqueue failure is serious (task lost), but we still ACK to avoid log spam from

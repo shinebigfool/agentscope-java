@@ -43,10 +43,10 @@ public class OpenImTask {
     private String operationId;
 
     /** The bot's userID (used as sendID when replying). */
-    private String botUserId;
+    private String receiveUserid;
 
     /** The asking user's userID (recvID for single chat). */
-    private String askUserId;
+    private String sendUserid;
 
     /** The asking user's nickname (logging only). */
     private String askNickname;
@@ -59,9 +59,6 @@ public class OpenImTask {
 
     /** 1 = single chat, 3 = group chat. */
     private int sessionType;
-
-    /** For single chat: the asking user id. For group chat: "". */
-    private String recvId;
 
     /** For group chat: the group id. For single chat: "". */
     private String groupId;
@@ -87,8 +84,8 @@ public class OpenImTask {
     public static OpenImTask single(
             String serverMsgId,
             String operationId,
-            String botUserId,
-            String askUserId,
+            String receiveUserid,
+            String sendUserid,
             String askNickname,
             String question,
             long seq,
@@ -99,13 +96,12 @@ public class OpenImTask {
         t.taskId = UUID.randomUUID().toString();
         t.serverMsgId = serverMsgId;
         t.operationId = operationId;
-        t.botUserId = botUserId;
-        t.askUserId = askUserId;
+        t.receiveUserid = receiveUserid;
+        t.sendUserid = sendUserid;
         t.askNickname = askNickname;
         t.question = question;
         t.seq = seq;
         t.sessionType = OpenImConstants.SESSION_TYPE_SINGLE;
-        t.recvId = askUserId;
         t.groupId = "";
         t.botType = botType;
         t.adminRole = adminRole;
@@ -117,8 +113,8 @@ public class OpenImTask {
     public static OpenImTask group(
             String serverMsgId,
             String operationId,
-            String botUserId,
-            String askUserId,
+            String receiveUserid,
+            String sendUserid,
             String askNickname,
             String question,
             long seq,
@@ -129,13 +125,12 @@ public class OpenImTask {
         t.taskId = UUID.randomUUID().toString();
         t.serverMsgId = serverMsgId;
         t.operationId = operationId;
-        t.botUserId = botUserId;
-        t.askUserId = askUserId;
+        t.receiveUserid = receiveUserid;
+        t.sendUserid = sendUserid;
         t.askNickname = askNickname;
         t.question = question;
         t.seq = seq;
         t.sessionType = OpenImConstants.SESSION_TYPE_GROUP;
-        t.recvId = "";
         t.groupId = groupId;
         t.botType = botType;
         t.adminRole = adminRole;
@@ -200,20 +195,20 @@ public class OpenImTask {
         this.operationId = operationId;
     }
 
-    public String getBotUserId() {
-        return botUserId;
+    public String getReceiveUserid() {
+        return receiveUserid;
     }
 
-    public void setBotUserId(String botUserId) {
-        this.botUserId = botUserId;
+    public void setReceiveUserid(String receiveUserid) {
+        this.receiveUserid = receiveUserid;
     }
 
-    public String getAskUserId() {
-        return askUserId;
+    public String getSendUserid() {
+        return sendUserid;
     }
 
-    public void setAskUserId(String askUserId) {
-        this.askUserId = askUserId;
+    public void setSendUserid(String sendUserid) {
+        this.sendUserid = sendUserid;
     }
 
     public String getAskNickname() {
@@ -246,14 +241,6 @@ public class OpenImTask {
 
     public void setSessionType(int sessionType) {
         this.sessionType = sessionType;
-    }
-
-    public String getRecvId() {
-        return recvId;
-    }
-
-    public void setRecvId(String recvId) {
-        this.recvId = recvId;
     }
 
     public String getGroupId() {

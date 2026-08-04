@@ -252,7 +252,7 @@ public class OpenImChannel implements Channel {
         // peer exceeds 20 events / 60s (BotLoopGuard default), blocking further dispatch for 60s.
         // Prevents bot-to-bot reply loops from spiraling.
         if (botLoopGuard != null && task.isSingleChat()) {
-            String peerKey = task.getBotUserId() + ":" + task.getAskUserId();
+            String peerKey = task.getReceiveUserid() + ":" + task.getSendUserid();
             if (!botLoopGuard.allow(peerKey)) {
                 log.warn(
                         "loop guard tripped; task={} op={} peer={}",
@@ -266,10 +266,10 @@ public class OpenImChannel implements Channel {
         // Mark the inbound single-chat message as read BEFORE the reply, so the bot's unread
         // badge stays clean and the bot's own reply (which bumps the seq) doesn't lag hasReadSeq.
         if (task.isSingleChat() && task.getSeq() > 0) {
-            String convId = genSingleChatConversationId(task.getBotUserId(), task.getAskUserId());
+            String convId = genSingleChatConversationId(task.getReceiveUserid(), task.getSendUserid());
             try {
                 adminClient.markConversationAsRead(
-                        task.getBotUserId(), convId, task.getSeq(), task.getOperationId());
+                        task.getReceiveUserid(), convId, task.getSeq(), task.getOperationId());
                 log.info(
                         "marked read; task={} op={} conv={} seq={}",
                         task.getTaskId(),
@@ -300,15 +300,15 @@ public class OpenImChannel implements Channel {
             text = null;
             if (agentBindingStore != null && agentConfigStore != null && task.isSingleChat()) {
                 AgentBinding binding =
-                        agentBindingStore.resolve(task.getBotUserId(), task.getAskUserId());
+                        agentBindingStore.resolve(task.getReceiveUserid(), task.getSendUserid());
                 if (binding != null) {
                     log.info(
                             "agent binding hit; task={} op={} binding={} recv={} send={} config={}",
                             task.getTaskId(),
                             task.getOperationId(),
                             binding.bindingId(),
-                            task.getBotUserId(),
-                            task.getAskUserId(),
+                            task.getReceiveUserid(),
+                            task.getSendUserid(),
                             binding.agentConfigId());
                     text = dispatchByConfig(task, binding);
                 }
@@ -324,7 +324,7 @@ public class OpenImChannel implements Channel {
         }
 
         if (text == null || text.isEmpty()) {
-            log.debug("reply empty; task={} bot={}", task.getTaskId(), task.getBotUserId());
+            log.debug("reply empty; task={} bot={}", task.getTaskId(), task.getReceiveUserid());
             return;
         }
         // If a tool already sent a card this turn, skip the text reply — the card IS the reply.
@@ -367,15 +367,15 @@ public class OpenImChannel implements Channel {
         if (botLlmClient == null) {
             log.error(
                     "normal bot {} has no BotLlmClient configured; cannot reply",
-                    task.getBotUserId());
+                    task.getReceiveUserid());
             return null;
         }
         log.debug(
                 "dispatching normal bot; task={} op={} bot={}",
                 task.getTaskId(),
                 task.getOperationId(),
-                task.getBotUserId());
-        return botLlmClient.reply(task.getBotUserId(), task.getQuestion());
+                task.getReceiveUserid());
+        return botLlmClient.reply(task.getReceiveUserid(), task.getQuestion());
     }
 
     /**
@@ -470,7 +470,7 @@ public class OpenImChannel implements Channel {
         String prefix = buildPromptPrefix(task, ac.personaPrompt());
         // Inject the current user's ID so the LLM can use it when calling tools that require
         // owner_user_id (schedule/todo) or user_id (list_conversations/read_conversation).
-        String userInfo = "\n\n---\n\n当前用户信息：用户ID=" + task.getAskUserId();
+        String userInfo = "\n\n---\n\n当前用户信息：用户ID=" + task.getSendUserid();
         String combined = prefix + userInfo + "\n\n---\n\n用户消息：" + task.getQuestion();
         List<Msg> messages = List.of(new UserMessage(combined));
         // DM peer key includes both botUserID and askUserId, so that a user's conversations with
@@ -478,7 +478,7 @@ public class OpenImChannel implements Channel {
         // Without this, channelId + askUserId would collide across bots.
         InboundMessage inbound =
                 InboundMessage.dm(
-                        channelId + ":" + task.getBotUserId(), task.getAskUserId(), messages);
+                        channelId + ":" + task.getReceiveUserid(), task.getSendUserid(), messages);
 
         RouteResult route = router.resolveRoute(config, inbound);
         log.info(
@@ -546,7 +546,7 @@ public class OpenImChannel implements Channel {
         if (botDirectory != null) {
             nickname =
                     botDirectory
-                            .getBot(task.getBotUserId())
+                            .getBot(task.getReceiveUserid())
                             .map(BotDirectory.BotInfo::nickname)
                             .filter(n -> n != null && !n.isEmpty())
                             .orElse(defaultBotNickname);
@@ -554,23 +554,23 @@ public class OpenImChannel implements Channel {
         if (task.isSingleChat()) {
             // Mark the reply as auto-reply in ex, so the receiving bot (if any) can detect it
             // and avoid loop. Format: {"auto_reply":true,"source_bot":"botUserID"}
-            String ex = "{\"auto_reply\":true,\"source_bot\":\"" + task.getBotUserId() + "\"}";
+            String ex = "{\"auto_reply\":true,\"source_bot\":\"" + task.getReceiveUserid() + "\"}";
             adminClient.sendTextMsg(
-                    task.getBotUserId(),
+                    task.getReceiveUserid(),
                     nickname,
-                    task.getAskUserId(),
+                    task.getSendUserid(),
                     text,
                     task.getOperationId(),
                     ex);
         } else {
             adminClient.sendTextMsgToGroup(
-                    task.getBotUserId(), nickname, task.getGroupId(), text, task.getOperationId());
+                    task.getReceiveUserid(), nickname, task.getGroupId(), text, task.getOperationId());
         }
         log.info(
                 "reply sent; task={} op={} target={}",
                 task.getTaskId(),
                 task.getOperationId(),
-                task.isSingleChat() ? "user:" + task.getAskUserId() : "group:" + task.getGroupId());
+                task.isSingleChat() ? "user:" + task.getSendUserid() : "group:" + task.getGroupId());
     }
 
     /**
@@ -592,10 +592,10 @@ public class OpenImChannel implements Channel {
             messages = List.of(new UserMessage(task.getQuestion()));
         }
         if (task.isSingleChat()) {
-            return InboundMessage.dm(channelId, task.getAskUserId(), messages);
+            return InboundMessage.dm(channelId, task.getSendUserid(), messages);
         }
         return InboundMessage.channel(
-                channelId, task.getGroupId(), task.getAskUserId(), null, messages);
+                channelId, task.getGroupId(), task.getSendUserid(), null, messages);
     }
 
     /**
