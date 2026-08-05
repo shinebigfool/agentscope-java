@@ -68,6 +68,14 @@
             <artifactId>agentscope-extensions-mysql</artifactId>
         </dependency>
 
+        <!-- Redis AgentStateStore: persistent short-term context (survives restarts).
+             Optional — only active when builder.memory.redis.address is set.
+             Reuses Lettuce (lettuce-core is already a runtime dependency for the OpenIM channel). -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-redis</artifactId>
+        </dependency>
+
         <!-- IM channel implementations -->
         <dependency>
             <groupId>io.agentscope</groupId>

@@ -599,7 +599,10 @@ public class OpenImChannel implements Channel {
             messages = List.of(new UserMessage(task.getQuestion()));
         }
         if (task.isSingleChat()) {
-            return InboundMessage.dm(channelId, task.getSendUserid(), messages);
+            // channelId includes botUserId so conversations with different super bots
+            // (e.g. app admin vs llm admin) are isolated into separate sessions.
+            return InboundMessage.dm(
+                    channelId + ":" + task.getReceiveUserid(), task.getSendUserid(), messages);
         }
         return InboundMessage.channel(
                 channelId, task.getGroupId(), task.getSendUserid(), null, messages);

@@ -31,6 +31,7 @@ import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.Gateway;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
+import io.agentscope.harness.agent.gateway.channel.DmScope;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -146,9 +147,10 @@ public class OpenImChannelIntegrator {
      */
     public OpenImChannel integrate(Gateway gateway, ChannelManager channelManager) {
         ChannelConfig config =
-                props.getDefaultAgentId() != null
-                        ? ChannelConfig.of(OpenImConstants.TYPE, props.getDefaultAgentId())
-                        : ChannelConfig.of(OpenImConstants.TYPE);
+                ChannelConfig.builder(OpenImConstants.TYPE)
+                        .defaultAgentId(props.getDefaultAgentId())
+                        .dmScope(DmScope.PER_PEER)
+                        .build();
         OpenImChannel channel =
                 new OpenImChannel(
                         OpenImConstants.TYPE,

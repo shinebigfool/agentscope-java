@@ -43,6 +43,7 @@ import io.agentscope.extensions.channel.openim.tool.SendCardTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
+import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.filesystem.spec.LocalFilesystemSpec;
@@ -50,6 +51,7 @@ import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.DmScope;
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
+import io.lettuce.core.RedisClient;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -177,6 +179,37 @@ public class BuilderConfig {
     public BaseStore baseStore(DataSource dataSource) {
         log.info("Wiring default JdbcStore-backed BaseStore on the Spring DataSource");
         return JdbcStore.builder(dataSource).initializeSchema(true).build();
+    }
+
+    // -----------------------------------------------------------------
+    //  AgentStateStore — Redis-backed short-term context (survives restarts).
+    //  Only active when builder.memory.redis.address is set; otherwise the
+    //  bootstrap falls back to InMemoryAgentStateStore (dev convenience, but
+    //  context is lost on restart). Reuses Lettuce via lettuce-core (already
+    //  on the classpath for the OpenIM channel's Stream inbox), so no extra
+    //  Redis client dependency is needed.
+    // -----------------------------------------------------------------
+
+    /**
+     * Optional Redis-backed {@link AgentStateStore} for persistent short-term context. Activated
+     * only when {@code builder.memory.redis.address} is configured. When absent, the bootstrap uses
+     * {@link InMemoryAgentStateStore} and logs a warning.
+     *
+     * @param address Redis URI, e.g. {@code redis://:pwd@host:port} or {@code redis://host:port}
+     * @param keyPrefix Redis key prefix; defaults to {@code agentscope:session:}
+     */
+    @Bean
+    @ConditionalOnMissingBean(AgentStateStore.class)
+    @ConditionalOnProperty(prefix = "builder.memory.redis", name = "address")
+    public AgentStateStore redisAgentStateStore(
+            @Value("${builder.memory.redis.address}") String address,
+            @Value("${builder.memory.redis.key-prefix:agentscope:session:}") String keyPrefix) {
+        log.info(
+                "Wiring RedisAgentStateStore (address={}, keyPrefix={}) for persistent context",
+                address,
+                keyPrefix);
+        RedisClient client = RedisClient.create(address);
+        return RedisAgentStateStore.builder().lettuceClient(client).keyPrefix(keyPrefix).build();
     }
 
     // -----------------------------------------------------------------

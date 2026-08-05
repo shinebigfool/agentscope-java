@@ -1,9 +1,10 @@
 # 记忆架构：Redis + MySQL 存储方案
 
-> 本文是企业级多实例部署的存储落地方案：AgentStateStore 用 Redis、BaseStore 用 MySQL，外加按会话分布式锁。
+> 本文是记忆持久化的存储落地方案：AgentStateStore 用 Redis、BaseStore 用 MySQL。
+> **阶段一（单实例持久化）已落地**：解决 InMemory 重启即丢的核心痛点；**阶段二（多实例一致性：分布式锁 + 会话归档）在多副本上线前补齐**。
 > 配套文档：`记忆架构-机制与流程.md`（记忆的分类与加载/更新/转储机制）。
 >
-> **最后更新**：2026-07-29
+> **最后更新**：2026-08-03
 
 ---
 
@@ -68,25 +69,24 @@
 
 ### 2.2 MySQL（BaseStore）的表结构
 
-`JdbcStore`（`agentscope-extensions-mysql/.../store/JdbcStore.java`）自动建表（`initializeSchema(true)`）：
+`JdbcStore`（`agentscope-extensions-mysql/.../store/JdbcStore.java`）自动建表（`initializeSchema(true)`）。**实测 DDL**（表名 `agentscope_store`，列名 `namespace_path` / `item_key` / `value_json` / `version`）：
 
 ```sql
-CREATE TABLE IF NOT EXISTS agent_workspace (
-    namespace   VARCHAR(...) NOT NULL,    -- 分层路径元组（per user/session/agent/global）
-    key         VARCHAR(...) NOT NULL,    -- 文件相对路径（如 memory/MEMORY.md）
-    content     LONGTEXT,                 -- 文件内容（JSON 序列化）
-    version     BIGINT,                   -- CAS 版本号
-    created_at  DATETIME,
-    updated_at  DATETIME,
-    PRIMARY KEY (namespace, key)
+CREATE TABLE IF NOT EXISTS agentscope_store (
+    namespace_path  VARCHAR(512) NOT NULL,    -- 分层路径元组（per user/session/agent/global）
+    item_key        VARCHAR(255) NOT NULL,    -- 文件相对路径（如 memory/MEMORY.md）
+    value_json      LONGTEXT     NOT NULL,    -- 文件内容（JSON 序列化）
+    version         BIGINT       NOT NULL,    -- CAS 版本号
+    updated_at      BIGINT       NOT NULL,    -- epoch 毫秒
+    PRIMARY KEY (namespace_path, item_key)
 );
 ```
 
-**存的是文件内容的 KV**：key = 文件相对路径，value = 文件内容。workspace 的每个文件（MEMORY.md / daily / jsonl / skills / ...）都是一行记录。
+**存的是文件内容的 KV**：`item_key` = 文件相对路径，`value_json` = 文件内容。workspace 的每个文件（MEMORY.md / daily / jsonl / skills / ...）都是一行记录。
 
 **典型行示例**：
 
-| namespace | key | 内容 |
+| namespace_path | item_key | value_json |
 |---|---|---|
 | `agents/秘书/users/uid-1` | `memory/MEMORY.md` | "用户叫小跳，偏好简洁回复..." |
 | `agents/秘书/users/uid-1` | `memory/2026-07-29.md` | 当天抽取的事实账本 |
@@ -121,6 +121,8 @@ RemoteFilesystemSpec 构造 CompositeFilesystem:
 ---
 
 ## 三、多实例一致性分析
+
+> ⚠️ **本节仅适用于多副本部署**。当前 builder 为单实例，`ReActAgent.callSerializationKey`（单实例内串行）已足够；本节的分布式锁/跨实例问题在扩到多副本前才需要处理。
 
 ### 3.1 各数据的并发安全性
 
@@ -170,29 +172,35 @@ RemoteFilesystemSpec 构造 CompositeFilesystem:
 <!-- 如果已声明则跳过 -->
 ```
 
-### 4.2 配置 AgentStateStore（Redis）
+### 4.2 配置 AgentStateStore（Redis）✅
 
-在某个 `@Configuration` 类（如 BuilderConfig 或独立的 MemoryConfig）：
+在 `BuilderConfig` 增加 `@ConditionalOnMissingBean` 的 `AgentStateStore` Bean，复用 OpenIM channel 已有的 Lettuce（builder 已传递依赖 `lettuce-core`），从 `builder.memory.redis.address` 读连接地址：
 
 ```java
 import io.agentscope.extensions.redis.state.RedisAgentStateStore;
-import redis.clients.jedis.JedisPooled;
+import io.lettuce.core.RedisClient;
 
 @Bean
-public AgentStateStore agentStateStore() {
-    JedisPooled jedis = new JedisPooled("redis://localhost:6379");
+@ConditionalOnMissingBean(AgentStateStore.class)
+@ConditionalOnProperty(prefix = "builder.memory.redis", name = "address")
+public AgentStateStore agentStateStore(
+        @Value("${builder.memory.redis.address}") String address,
+        @Value("${builder.memory.redis.key-prefix:agentscope:session:}") String keyPrefix) {
+    RedisClient client = RedisClient.create(address);
     return RedisAgentStateStore.builder()
-            .jedisClient(jedis)
-            .keyPrefix("builder:session:")   // 可选，默认 agentscope:session:
+            .lettuceClient(client)          // 复用已有 lettuce-core，不引 jedis
+            .keyPrefix(keyPrefix)
             .build();
 }
 ```
 
-注入后 `BuilderConfig.builderBootstrap`（行 205 的 `Optional<AgentStateStore> sessionOpt`）会自动采用，并且：
-- `isLocalStateStore` 返回 false → workspace 自动走 `RemoteFilesystemSpec`（行 256）
+注入后 `BuilderConfig.builderBootstrap`（`Optional<AgentStateStore> sessionOpt`）会自动采用，并且：
+- `isLocalStateStore` 返回 false → workspace 自动走 `RemoteFilesystemSpec`
 - 因为不是 local store，自动启用分布式文件系统模式
 
-### 4.3 确认 BaseStore（MySQL，builder 默认已有）
+> 不配 `builder.memory.redis.address` 时，回退到 `InMemoryAgentStateStore`（开发态兼容），此时 workspace 走 `LocalFilesystemSpec`，**重启会丢短期 context**。
+
+### 4.3 确认 BaseStore（MySQL，builder 默认已有）✅
 
 builder 默认提供 JdbcStore bean（`BuilderConfig.java:175-180`）：
 
@@ -206,31 +214,56 @@ public BaseStore baseStore(DataSource dataSource) {
 
 **无需额外配置**。只要 DataSource 指向 MySQL（而非默认 H2），workspace 文件就落 MySQL。
 
-`application.yml` 配 DataSource（示例）：
+`application.yml` 配 DataSource（通过环境变量覆盖默认 H2，无需改 yml）：
+
+```bash
+# 启动时指定（推荐，不改 yml）
+BUILDER_DB_URL="jdbc:mysql://192.168.0.102:13306/agentscope?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true"
+BUILDER_DB_DRIVER=com.mysql.cj.jdbc.Driver
+BUILDER_DB_USER=root
+BUILDER_DB_PASSWORD='openIM123@'
+BUILDER_SQL_INIT_MODE=never   # 跑 MySQL 时别跑 H2 seed 脚本
+```
+
+或在 `application.yml` 直接覆盖：
 
 ```yaml
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/agentscope?useSSL=false&serverTimezone=UTC
+    url: jdbc:mysql://192.168.0.102:13306/agentscope?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
     username: root
-    password: xxx
+    password: 'openIM123@'
     driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never   # 跑 MySQL 时禁用 H2 seed
 ```
 
-### 4.4 分布式锁（待实现）
+### 4.4 分布式锁（阶段二，多副本上线前实现）
+
+> 单实例不需要——`ReActAgent.callSerializationKey` 已保证同会话串行。只有当 builder 部署多副本、同一会话可能被不同实例并发处理时才必须。
+
+**实现位置（已拍板）**：包在 `OpenImChannel.dispatchTask` 最外层（OpenIM 链路唯一入口），比包 `Gateway.run` 更精准，不会误锁其他 channel。
 
 按会话加锁，key 用组合 key 对齐会话隔离：
 
 ```java
-// 伪代码：在 dispatchTask 入口或 Gateway.run 外面包一层
-String lockKey = "lock:session:" + botUserId + ":" + askUserId;
+// 伪代码：在 OpenImChannel.dispatchTask 入口
+String lockKey;
+if (task.isSingleChat()) {
+    // 单聊：按 (channelId, botUserId, sendUserid) 加锁，与 toInbound 的 canonicalKey 对齐
+    lockKey = "lock:session:" + channelId + ":" + task.getReceiveUserid() + ":" + task.getSendUserid();
+} else {
+    // 群聊：按 (channelId, groupId) 加锁
+    lockKey = "lock:session:" + channelId + ":" + task.getGroupId();
+}
 // 获取锁（Redis SET NX PX，带 token 防误删）
 // ... 执行 dispatchTask ...
 // 释放锁（Lua 脚本校验 token）
 ```
 
 锁的要点：
-- **粒度**：按 `(botUserId, askUserId)` 或 sessionId，不同会话不争锁
+- **粒度**：按会话组合 key，不同会话不争锁
 - **只包 call**：锁住整个 dispatchTask，但不额外加重（call 本身就是串行的）
 - **超时释放**：防实例宕机导致死锁（TTL 30s，call 通常几秒内完成）
 - **token 防误删**：释放时校验持有者 token，避免锁过期后被别人误释放
@@ -257,6 +290,9 @@ String lockKey = "lock:session:" + botUserId + ":" + askUserId;
 - 对 N 天（如 30 天）不活跃的会话：调 `stateStore.delete(userId, sessionId)` 清 Redis key
 - 会话的原始对话和长期记忆**已在 workspace（MySQL）**，删 Redis 不丢历史
 - 用户回来时，agent 从空 context 开始，但能通过 memory_search/session_search 找回历史
+
+> ⚠️ **冷启动体验降级（需知会）**：归档后用户再次发言时，Redis 里的短期 context 已清空，agent 的**第一条回复会"失忆"**——只有 workspace（MySQL）里的 MEMORY.md / jsonl 通过 memory_search / session_search 注入长期记忆。
+> 前提：`memory_search` / `session_search` 是 HarnessAgent 内置工具，读的就是 workspace 下的 MEMORY.md / jsonl，归档不影响它们的检索结果。这是用"首条降级"换 Redis 容量的可接受权衡。
 
 > 注意：当前 `RedisClientAdapter` 接口没有 expire 方法（grep 确认），想给 key 加 TTL 需改 adapter。归档脚本（主动 delete）是更简单的起步方案。
 
@@ -312,21 +348,25 @@ workspace 文件随会话增长，但有天然上界：
 
 ---
 
-## 八、落地清单（优先级）
+## 八、落地清单（分阶段）
 
-### P0（不做会出事）
+### 阶段一：单实例持久化 ✅（已落地，解决重启丢记忆的核心痛点）
+
+> 单实例即受益。`ReActAgent.callSerializationKey` 已保证同会话串行，无需分布式锁。
 
 1. ✅ AgentStateStore 配 Redis（`RedisAgentStateStore` @Bean）
-2. ✅ BaseStore 配 MySQL（builder 默认 JdbcStore，配 DataSource）
+2. ✅ BaseStore 配 MySQL（builder 默认 JdbcStore，配 DataSource 指向 agentscope 库）
 3. ✅ 确认 CompactionMiddleware 开启（HarnessAgent 默认开，别 disable）
-4. ✅ 分布式锁按会话加（待实现）
 
-### P1（中期补）
+**验收方法**：重启 builder 进程，与秘书的对话仍记得重启前的内容（context 来自 Redis，长期记忆来自 MySQL）。
 
-5. SessionJanitor 定期归档冷会话（Redis 容量管理）
-6. Redis 高可用（主从/集群，避免单点）
+### 阶段二：多副本一致性（多实例上线前必须补）
 
-### P2（高负载优化）
+4. ⏳ 分布式锁按会话加（见 4.4，规避 Redis context 与 MEMORY.md 的 read-modify-write 覆盖）
+5. ⏳ SessionJanitor 定期归档冷会话（Redis 容量管理）
+6. ⏳ Redis 高可用（主从/集群，避免单点）
+
+### 阶段三：高负载优化
 
 7. BaseStore 切 Redis（降低 MEMORY.md 读取延迟，跨机房场景）
 8. 会话粘性路由（降低锁竞争）
