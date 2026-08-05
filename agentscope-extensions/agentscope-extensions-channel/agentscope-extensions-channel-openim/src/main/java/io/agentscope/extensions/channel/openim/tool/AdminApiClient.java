@@ -79,6 +79,20 @@ public class AdminApiClient {
             Map<String, Object> query,
             Object body,
             String operationId) {
+        return call(method, path, query, body, operationId, null);
+    }
+
+    /**
+     * Overload that accepts extra HTTP headers (e.g. {@code X-Caller-ID} for caller identity
+     * propagation). Other callers delegate to this method with {@code extraHeaders=null}.
+     */
+    public String call(
+            String method,
+            String path,
+            Map<String, Object> query,
+            Object body,
+            String operationId,
+            Map<String, String> extraHeaders) {
         String url = baseUrl + path;
         if (query != null && !query.isEmpty()) {
             StringBuilder qs = new StringBuilder("?");
@@ -103,6 +117,11 @@ public class AdminApiClient {
                         .url(url)
                         .header("token", adminToken)
                         .header("operationID", ensureOperationId(operationId));
+        if (extraHeaders != null) {
+            for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
+                rb.header(e.getKey(), e.getValue());
+            }
+        }
         String bodyJson = null;
         if (body != null) {
             bodyJson = toJson(body);

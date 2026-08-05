@@ -368,11 +368,13 @@ public final class BuilderBootstrap {
         // identity in the [agents, <agentId>, ...] namespace prefix across renames.
         b.agentId(agentId);
 
-        String name =
-                (e != null && e.getName() != null && !e.getName().isBlank())
-                        ? e.getName()
-                        : agentId;
-        b.name(name);
+        // IMPORTANT: name MUST equal agentId. CompactionMiddleware offloads conversations using
+        // agent.getName() to build the path "agents/<name>/sessions/", while RemoteFilesystemSpec
+        // routes on "agents/<agentId>/sessions/". If name != agentId, the route never matches and
+        // jsonl falls through to local disk instead of BaseStore (MySQL). Keeping them identical
+        // ensures session logs land in the remote store. LLM self-identity comes from sysPrompt,
+        // not the name field, so this does not affect agent behaviour.
+        b.name(agentId);
 
         if (e != null) {
             if (e.getDescription() != null) {

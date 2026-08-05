@@ -88,13 +88,15 @@ public class RbacActionMiddleware implements MiddlewareBase {
     /** Formats the action list as a plain-text section appended to the system prompt. */
     private String buildActionSection(List<ActionMeta> actions) {
         StringBuilder sb = new StringBuilder("\n\n## 你可以调用以下操作\n");
-        sb.append("使用 call_action 工具调用，传入 action_name 和 input（JSON 格式）。\n\n");
+        sb.append("使用 call_action 工具调用，传入 action_name 和 input（JSON 格式）。\n");
+        sb.append("重要：input 必须严格参照各操作的示例格式\n\n");
         for (ActionMeta a : actions) {
-            sb.append("- ").append(a.actionId()).append("：").append(a.description());
+            sb.append("### ").append(a.actionId()).append("\n");
+            sb.append(a.description());
             if (a.inputExample() != null && !a.inputExample().isBlank()) {
-                sb.append("。示例：").append(a.inputExample());
+                sb.append("\n示例 input: ").append(a.inputExample());
             }
-            sb.append("\n");
+            sb.append("\n\n");
         }
         return sb.toString();
     }

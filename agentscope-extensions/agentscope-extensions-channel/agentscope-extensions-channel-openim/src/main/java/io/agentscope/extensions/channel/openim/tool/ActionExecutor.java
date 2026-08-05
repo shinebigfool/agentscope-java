@@ -115,8 +115,12 @@ public class ActionExecutor {
         }
 
         // ③ Invoke the real external endpoint.
+        // Thread the caller's userId through so internal admin-api calls can attach it as
+        // X-Caller-ID header — admin-api handlers use this to resolve "the current user"
+        // without the LLM having to guess each endpoint's parameter name
+        // (user_id / owner_user_id / uid ...).
         try {
-            String result = invokeExternal(action, inputJson);
+            String result = invokeExternal(action, inputJson, userId);
             // Phase 3 (release): after execution (success), delete the pending marker so the next
             // high-sensitivity call requires its own confirmation. Released on failure too (catch
             // block) — re-confirmation is safer than retrying on a stale confirmation.
@@ -147,12 +151,13 @@ public class ActionExecutor {
         }
     }
 
-    private String invokeExternal(ActionMeta action, String inputJson) throws Exception {
+    private String invokeExternal(ActionMeta action, String inputJson, String callerUserId)
+            throws Exception {
         // Internal admin-api actions (URL starts with "/api/") go through AdminApiClient
         // (which carries the admin token + resolves relative paths + path params).
         // External actions use full URLs (http://...) and go through the dedicated OkHttpClient.
         if (action.url() != null && action.url().startsWith("/api/")) {
-            return invokeViaAdminApi(action, inputJson);
+            return invokeViaAdminApi(action, inputJson, callerUserId);
         }
 
         // External actions go through the dedicated OkHttpClient (no admin token).
@@ -187,10 +192,12 @@ public class ActionExecutor {
     /**
      * Invokes an internal admin-api action via AdminApiClient (carries admin token). The action's
      * url field is a relative path (e.g. "/api/user/:uid"); path params (:uid etc.) are resolved
-     * from the input JSON.
+     * from the input JSON. The caller's userId is attached as {@code X-Caller-ID} header so
+     * admin-api handlers can resolve "the current user" without the LLM guessing parameter names.
      */
     @SuppressWarnings("unchecked")
-    private String invokeViaAdminApi(ActionMeta action, String inputJson) throws Exception {
+    private String invokeViaAdminApi(ActionMeta action, String inputJson, String callerUserId)
+            throws Exception {
         Map<String, Object> input = parseJsonToMap(inputJson);
         // Resolve path params (:uid → input["uid"]) and build the final path
         String resolvedPath = resolveAdminPath(action.url(), input);
@@ -214,7 +221,13 @@ public class ActionExecutor {
             body = remaining;
         }
 
-        return adminClient.call(method, resolvedPath, query, body, null);
+        // Attach caller identity as a header; admin-api handlers use this to resolve "the current
+        // user" (e.g. owner_user_id for schedules/todos) without the LLM having to pass it.
+        java.util.Map<String, String> extraHeaders = null;
+        if (callerUserId != null && !callerUserId.isBlank()) {
+            extraHeaders = java.util.Map.of("X-Caller-ID", callerUserId);
+        }
+        return adminClient.call(method, resolvedPath, query, body, null, extraHeaders);
     }
 
     /** Parses a JSON string into a Map; returns empty map on failure. */
