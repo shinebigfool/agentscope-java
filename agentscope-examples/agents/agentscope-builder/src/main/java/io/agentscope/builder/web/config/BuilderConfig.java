@@ -44,6 +44,7 @@ import io.agentscope.extensions.channel.openim.tool.SendCardTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
+import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.filesystem.spec.LocalFilesystemSpec;

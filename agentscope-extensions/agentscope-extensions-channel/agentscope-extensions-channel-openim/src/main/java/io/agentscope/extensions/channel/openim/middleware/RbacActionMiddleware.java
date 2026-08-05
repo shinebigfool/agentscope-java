@@ -98,6 +98,8 @@ public class RbacActionMiddleware implements MiddlewareBase {
             }
             sb.append("\n\n");
         }
+        sb.append("注意：list_conversations、read_conversation、send_card 是独立工具，直接调用即可，");
+        sb.append("不要通过 call_action 调用。\n");
         return sb.toString();
     }
 }

@@ -69,17 +69,6 @@ public class OllamaChatModel extends ChatModelBase {
     private final OllamaOptions defaultOptions;
     private final Formatter<OllamaMessage, OllamaResponse, OllamaRequest> formatter;
 
-    /**
-     * Whether {@link #doStream} should use Ollama's streaming API (chunked) or the non-streaming
-     * API (single complete response). Defaults to {@code true} to preserve historical behavior.
-     *
-     * <p>The {@code Model.stream} entry point is final and always dispatches to {@code doStream};
-     * this flag therefore controls whether callers that do {@code model.stream(...).blockLast()}
-     * (e.g. single-turn bots, ReActAgent reasoning) receive one aggregated response or only the
-     * last (often empty) streaming chunk. Setting it to {@code false} makes {@code blockLast()}
-     * return the full reply.
-     */
-    private final boolean stream;
 
     /**
      * Creates a new OllamaChatModel.
