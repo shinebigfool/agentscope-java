@@ -17,6 +17,7 @@ package io.agentscope.builder.web.config;
 
 import io.agentscope.builder.runtime.BuilderBootstrap;
 import io.agentscope.builder.runtime.config.ChannelConfigEntry;
+import io.agentscope.builder.runtime.session.SessionStore;
 import io.agentscope.builder.web.toolbus.ToolEventBus;
 import io.agentscope.builder.web.toolbus.ToolNotificationMiddleware;
 import io.agentscope.core.model.Model;
@@ -43,7 +44,6 @@ import io.agentscope.extensions.channel.openim.tool.SendCardTool;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.mysql.store.JdbcStore;
-import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.filesystem.spec.LocalFilesystemSpec;

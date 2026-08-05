@@ -1208,14 +1208,6 @@ class OllamaChatModelTest {
     }
 
     // ========== stream flag routing (fix: doStream used to hardcode streaming) ==========
-
-    /**
-     * Regression test for the bug where {@code doStream} ignored the stream flag and always used
-     * Ollama's streaming API. With streaming, {@code model.stream(...).blockLast()} returns only
-     * the last chunk (an empty {@code done:true} marker), so single-turn callers got an empty
-     * reply. With {@code stream(false)}, {@code blockLast()} must return the full reply via the
-     * non-streaming {@code transport.execute()} path.
-     */
     @Test
     @DisplayName(
             "stream(false) should use non-streaming transport and return full reply on blockLast")
@@ -1303,5 +1295,85 @@ class OllamaChatModelTest {
         verify(httpTransport).stream(any(HttpRequest.class));
         assertNotNull(responses);
         assertEquals(3, responses.size(), "streaming should emit one response per chunk");
+    }
+
+    @Test
+    @DisplayName("GenerateOptions.stream(false) should override the model's streaming default")
+    void testGenerateOptionsStreamFalseOverridesDefaultStreaming() throws Exception {
+        String nonStreamingJson =
+                "{\"model\":\""
+                        + TEST_MODEL_NAME
+                        + "\",\"message\":{\"role\":\"assistant\",\"content\":\"Hello World\"},"
+                        + "\"done\":true,\"eval_count\":2}";
+
+        HttpResponse mockResponse =
+                HttpResponse.builder().statusCode(200).body(nonStreamingJson).build();
+        when(httpTransport.execute(any(HttpRequest.class))).thenReturn(mockResponse);
+
+        OllamaChatModel streamingByDefault =
+                OllamaChatModel.builder()
+                        .modelName(TEST_MODEL_NAME)
+                        .baseUrl("http://localhost:11434")
+                        .httpTransport(httpTransport)
+                        .build();
+
+        GenerateOptions requestOptions = GenerateOptions.builder().stream(false).build();
+        ChatResponse resp =
+                streamingByDefault.stream(
+                                List.of(Msg.builder().role(MsgRole.USER).textContent("Hi").build()),
+                                null,
+                                requestOptions)
+                        .blockLast();
+
+        ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpTransport).execute(requestCaptor.capture());
+        assertTrue(requestCaptor.getValue().getBody().contains("\"stream\":false"));
+        assertNotNull(resp);
+        assertEquals("Hello World", ((TextBlock) resp.getContent().get(0)).getText());
+    }
+
+    /**
+     * The legacy 5-arg constructor (kept for backward compatibility) must delegate to the 6-arg one
+     * with {@code stream=true}. Without this test, the delegation line is uncovered.
+     */
+    @Test
+    @DisplayName("5-arg constructor defaults to streaming (backward compatible delegation)")
+    void testLegacyConstructorDefaultsToStreaming() {
+        OllamaChatModel model =
+                new OllamaChatModel(
+                        TEST_MODEL_NAME,
+                        "http://localhost:11434",
+                        OllamaOptions.builder().build(),
+                        new OllamaChatFormatter(),
+                        null);
+        assertTrue(model.isStreaming(), "5-arg constructor must default to streaming");
+    }
+
+    /**
+     * The 6-arg constructor with {@code stream=false} must expose non-streaming mode via {@link
+     * OllamaChatModel#isStreaming()}. Covers the explicit-stream-flag constructor overload.
+     */
+    @Test
+    @DisplayName("6-arg constructor with stream=false exposes non-streaming mode")
+    void testExplicitConstructorHonorsStreamFlag() {
+        OllamaChatModel streaming =
+                new OllamaChatModel(
+                        TEST_MODEL_NAME,
+                        "http://localhost:11434",
+                        OllamaOptions.builder().build(),
+                        new OllamaChatFormatter(),
+                        null,
+                        true);
+        assertTrue(streaming.isStreaming());
+
+        OllamaChatModel nonStreaming =
+                new OllamaChatModel(
+                        TEST_MODEL_NAME,
+                        "http://localhost:11434",
+                        OllamaOptions.builder().build(),
+                        new OllamaChatFormatter(),
+                        null,
+                        false);
+        assertFalse(nonStreaming.isStreaming());
     }
 }
