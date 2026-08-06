@@ -15,11 +15,11 @@
  */
 package io.agentscope.extensions.channel.openim.redis;
 
-import io.agentscope.extensions.channel.openim.bot.ActionService;
-import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.bot.BotDirectory;
-import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.directory.ActionService;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
@@ -32,7 +32,7 @@ import org.slf4j.LoggerFactory;
  * change).
  *
  * <p>This provides instant config propagation (sub-second), complementing the 5-minute polling
- * fallback that {@link BotDirectory} already runs. When {@link BotLlmClient} is present, its model
+ * fallback that {@link BotDirectory} already runs. When {@link LlmClient} is present, its model
  * cache is also invalidated.
  *
  * <p>Channel name matches {@code openim-admin/internal/config.RefreshChan} and bridge's {@code
@@ -48,7 +48,7 @@ public class ConfigRefreshSubscriber {
     private final RedisClient redisClient;
     private final BotDirectory botDirectory;
     // Optional — BotLlmClient model cache invalidation.
-    private BotLlmClient botLlmClient;
+    private LlmClient llmClient;
     // Optional — only present when admin-api is configured (AgentBindingStore is conditional).
     private AgentBindingStore agentBindingStore;
     // Optional — same condition as agentBindingStore (AgentConfigStore is conditional).
@@ -64,8 +64,8 @@ public class ConfigRefreshSubscriber {
     }
 
     /** Optionally attaches the BotLlmClient so its model cache is invalidated on refresh. */
-    public void setBotLlmClient(BotLlmClient botLlmClient) {
-        this.botLlmClient = botLlmClient;
+    public void setBotLlmClient(LlmClient llmClient) {
+        this.llmClient = llmClient;
     }
 
     /**
@@ -124,9 +124,9 @@ public class ConfigRefreshSubscriber {
         } catch (Exception e) {
             log.warn("bot directory refresh failed (pub/sub): {}", e.getMessage());
         }
-        if (botLlmClient != null) {
+        if (llmClient != null) {
             try {
-                botLlmClient.invalidateCache();
+                llmClient.invalidateCache();
             } catch (Exception e) {
                 log.warn("bot llm client cache invalidate failed (pub/sub): {}", e.getMessage());
             }

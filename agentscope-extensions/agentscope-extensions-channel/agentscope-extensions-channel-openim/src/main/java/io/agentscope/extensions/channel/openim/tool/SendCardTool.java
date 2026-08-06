@@ -21,6 +21,7 @@ import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.ToolBase;
 import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.extensions.channel.openim.OpenImChannel;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import java.util.HashMap;
@@ -51,11 +52,9 @@ import reactor.core.publisher.Mono;
  */
 public class SendCardTool extends ToolBase {
 
-    private static final org.slf4j.Logger LOGGER =
-            org.slf4j.LoggerFactory.getLogger(SendCardTool.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(SendCardTool.class);
     private static final ObjectMapper mapper = new ObjectMapper();
     private final OpenImServerClient openImClient;
-    private static final Logger log = LoggerFactory.getLogger(SendCardTool.class);
 
     public SendCardTool(OpenImServerClient openImClient) {
         super(
@@ -217,24 +216,20 @@ public class SendCardTool extends ToolBase {
             String opId = "card-" + System.currentTimeMillis();
             // Resolve bot nickname from BotDirectory (same as deliverReply does).
             String botNickname = botUserId;
-            if (task != null) {
-                var bd = io.agentscope.extensions.channel.openim.OpenImChannel.getBotDirectory();
-                if (bd != null) {
-                    botNickname =
-                            bd.getBot(botUserId)
-                                    .map(
-                                            io.agentscope.extensions.channel.openim.bot.BotDirectory
-                                                            .BotInfo
-                                                    ::nickname)
-                                    .filter(n -> n != null && !n.isEmpty())
-                                    .orElse(botUserId);
-                }
+            var bd = OpenImChannel.getBotDirectory();
+            if (bd != null) {
+                botNickname =
+                        bd.getBot(botUserId)
+                                .map(
+                                        BotDirectory
+                                                        .BotInfo
+                                                ::nickname)
+                                .filter(n -> !n.isEmpty())
+                                .orElse(botUserId);
             }
             openImClient.sendCardMsg(botUserId, botNickname, recvUserId, cardJson, opId, null);
             // Mark on the task so dispatchTask knows to skip the text reply.
-            if (task != null) {
-                task.setCardSent(true);
-            }
+            task.setCardSent(true);
             return Mono.just(
                     resultBlock(
                             callId, "卡片已发送给用户（" + cardType + "：" + title + "）。等待用户交互后你将收到提交内容。"));

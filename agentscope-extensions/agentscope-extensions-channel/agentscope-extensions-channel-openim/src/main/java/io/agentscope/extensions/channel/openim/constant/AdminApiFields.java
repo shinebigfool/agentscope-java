@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.tool;
+package io.agentscope.extensions.channel.openim.constant;
 
 /**
  * Centralized admin-api JSON field names (snake_case).
@@ -40,13 +40,6 @@ public final class AdminApiFields {
 
     private AdminApiFields() {}
 
-    // ---- User registration (POST /api/user/register) ----
-    public static final String PHONE_NUMBER = "phone_number";
-    public static final String AREA_CODE = "area_code";
-    public static final String ORG_ID = "org_id";
-    public static final String PASSWORD = "password";
-    public static final String NICKNAME = "nickname";
-
     // ---- Model registry (POST/PUT /api/model) ----
     public static final String MODEL_ID = "model_id";
     public static final String MODEL_NAME = "model_name";
@@ -58,22 +51,4 @@ public final class AdminApiFields {
     public static final String STATUS = "status";
     public static final String DESCRIPTION = "description";
 
-    // ---- Bot LLM config (PUT /api/bot/:id/llm-config) ----
-    public static final String MODEL = "model";
-    public static final String TEMPERATURE = "temperature";
-    public static final String ENABLED = "enabled";
-
-    // ---- Org management (POST /api/org, PUT /api/org/:id) ----
-    public static final String DISPLAY_TAG = "display_tag";
-    public static final String DEFAULT_MODEL_ID = "default_model_id";
-    public static final String PARENT_ID = "parent_id";
-
-    // ---- Role management (POST /api/role, POST /api/user/:uid/role) ----
-    public static final String ROLE_ID = "role_id";
-    public static final String DESC = "desc";
-    public static final String ACTIONS = "actions";
-
-    // ---- Org members (POST /api/org/:id/members) ----
-    public static final String USER_IDS = "user_ids";
-    public static final String ROLE = "role";
 }

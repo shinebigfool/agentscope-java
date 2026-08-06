@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.bot;
+package io.agentscope.extensions.channel.openim.directory;
 
 import io.agentscope.extensions.channel.openim.constant.AdminRole;
 import io.agentscope.extensions.channel.openim.constant.BotType;
@@ -65,11 +65,6 @@ public class BotDirectory {
             return Optional.empty();
         }
         return Optional.ofNullable(cache.get(userId));
-    }
-
-    /** Convenience: is this userId a known bot? */
-    public boolean isBot(String userId) {
-        return getBot(userId).isPresent();
     }
 
     /**

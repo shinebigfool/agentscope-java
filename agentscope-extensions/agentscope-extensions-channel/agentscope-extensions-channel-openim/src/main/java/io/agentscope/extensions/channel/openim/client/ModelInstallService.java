@@ -20,7 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
-import io.agentscope.extensions.channel.openim.tool.AdminApiFields;
+import io.agentscope.extensions.channel.openim.constant.AdminApiFields;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.nio.file.Files;

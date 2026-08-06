@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.bot;
+package io.agentscope.extensions.channel.openim.client;
 
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -29,6 +29,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+
+import io.agentscope.extensions.channel.openim.model.AgentBinding;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,9 +50,9 @@ import org.slf4j.LoggerFactory;
  * <p>Model instances are cached per <em>credential fingerprint</em> (provider + endpoint + model +
  * key) and invalidated when the {@link AgentConfigStore} version bumps.
  */
-public class BotLlmClient {
+public class LlmClient {
 
-    private static final Logger log = LoggerFactory.getLogger(BotLlmClient.class);
+    private static final Logger log = LoggerFactory.getLogger(LlmClient.class);
 
     private final AgentBindingStore bindingStore;
     private final AgentConfigStore configStore;
@@ -55,7 +60,7 @@ public class BotLlmClient {
     /** Cache key → Model. Keyed by credential fingerprint (provider + endpoint + model + key). */
     private final Map<String, Model> modelCache = new ConcurrentHashMap<>();
 
-    public BotLlmClient(AgentBindingStore bindingStore, AgentConfigStore configStore) {
+    public LlmClient(AgentBindingStore bindingStore, AgentConfigStore configStore) {
         this.bindingStore = bindingStore;
         this.configStore = configStore;
     }

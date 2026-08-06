@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.agentscope.extensions.channel.openim.bot.BotDirectory;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminRole;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
@@ -336,13 +336,9 @@ public class OpenImWebhookController {
         /** Group id (group chat only). */
         public String groupID;
 
-        /** e.g. "callbackAfterMsgSaveDBCommand". */
-        public String callbackCommand;
-
         public String serverMsgID;
         public String clientMsgID;
         public String operationID;
-        public int senderPlatformID;
         public String senderNickname;
 
         /** 1 = single, 3 = group. */

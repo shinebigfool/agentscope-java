@@ -20,12 +20,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.channel.common.BotLoopGuard;
-import io.agentscope.extensions.channel.openim.bot.AgentBinding;
-import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.bot.AgentConfig;
-import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.bot.BotDirectory;
-import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.model.AgentBinding;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
@@ -110,7 +110,7 @@ public class OpenImChannel implements Channel {
     private final ChannelConfig config;
     private final ChannelRouter router;
     private final OpenImServerClient adminClient;
-    private final BotLlmClient botLlmClient;
+    private final LlmClient llmClient;
     private final BotDirectory botDirectory;
     private final ModelInstallService modelInstallService;
     private final String defaultBotNickname;
@@ -130,7 +130,7 @@ public class OpenImChannel implements Channel {
             String channelId,
             ChannelConfig config,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             String defaultBotNickname) {
@@ -138,7 +138,7 @@ public class OpenImChannel implements Channel {
                 channelId,
                 config,
                 adminClient,
-                botLlmClient,
+                llmClient,
                 botDirectory,
                 modelInstallService,
                 defaultBotNickname,
@@ -150,7 +150,7 @@ public class OpenImChannel implements Channel {
             String channelId,
             ChannelConfig config,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             String defaultBotNickname,
@@ -159,7 +159,7 @@ public class OpenImChannel implements Channel {
                 channelId,
                 config,
                 adminClient,
-                botLlmClient,
+                llmClient,
                 botDirectory,
                 modelInstallService,
                 defaultBotNickname,
@@ -171,7 +171,7 @@ public class OpenImChannel implements Channel {
             String channelId,
             ChannelConfig config,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             String defaultBotNickname,
@@ -181,7 +181,7 @@ public class OpenImChannel implements Channel {
         this.config = Objects.requireNonNull(config, "config");
         this.router = new ChannelRouter(config.defaultAgentId());
         this.adminClient = Objects.requireNonNull(adminClient, "adminClient");
-        this.botLlmClient = botLlmClient; // nullable — super bots don't need it
+        this.llmClient = llmClient; // nullable — super bots don't need it
         this.botDirectory = botDirectory; // for resolving bot nickname on reply
         this.modelInstallService = modelInstallService; // nullable — disabled if no Ollama
         this.defaultBotNickname = defaultBotNickname != null ? defaultBotNickname : "AgentScope";
@@ -355,7 +355,7 @@ public class OpenImChannel implements Channel {
 
     /** Normal-bot path: single-turn LLM call using the bot's own config (no memory, no tools). */
     private String dispatchViaLlm(OpenImTask task) {
-        if (botLlmClient == null) {
+        if (llmClient == null) {
             log.error(
                     "normal bot {} has no BotLlmClient configured; cannot reply",
                     task.getReceiveUserid());
@@ -366,7 +366,7 @@ public class OpenImChannel implements Channel {
                 task.getTaskId(),
                 task.getOperationId(),
                 task.getReceiveUserid());
-        return botLlmClient.reply(task.getReceiveUserid(), task.getQuestion());
+        return llmClient.reply(task.getReceiveUserid(), task.getQuestion());
     }
 
     /**
@@ -383,7 +383,7 @@ public class OpenImChannel implements Channel {
      * @return the reply text, or {@code null} to fall through to legacy dispatch
      */
     private String dispatchByConfig(OpenImTask task, AgentBinding binding) {
-        if (botLlmClient == null) {
+        if (llmClient == null) {
             // Can't execute a config without the LLM client — fall through.
             return null;
         }
@@ -434,8 +434,8 @@ public class OpenImChannel implements Channel {
                 ac.model());
         // Single-turn path: use persona_prompt as the system message.
         String systemPrompt = buildPromptPrefix(task, ac.personaPrompt());
-        return botLlmClient.chat(
-                BotLlmClient.fromAgentConfig(ac), systemPrompt, task.getQuestion());
+        return llmClient.chat(
+                LlmClient.fromAgentConfig(ac), systemPrompt, task.getQuestion());
     }
 
     /**

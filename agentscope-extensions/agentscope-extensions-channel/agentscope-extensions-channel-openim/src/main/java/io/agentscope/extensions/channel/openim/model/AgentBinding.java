@@ -13,10 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.bot;
+package io.agentscope.extensions.channel.openim.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
 
 /**
  * A (recvID, sendID) → agent-config binding, mirroring {@code agent_binding} on admin-api

@@ -18,7 +18,7 @@ package io.agentscope.extensions.channel.openim.tool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.agentscope.extensions.channel.openim.bot.ActionMeta;
+import io.agentscope.extensions.channel.openim.model.ActionMeta;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -136,7 +136,7 @@ public class AdminApiClient {
         log.info("admin-api request: {} {} body={}", method, url, bodyJson);
 
         try (Response resp = http.newCall(rb.build()).execute()) {
-            String respBody = resp.body() != null ? resp.body().string() : "";
+            String respBody = resp.body().string();
             log.info(
                     "admin-api response: {} {} status={} body={}",
                     method,
@@ -275,7 +275,7 @@ public class AdminApiClient {
             }
             return result;
         } catch (Exception e) {
-            log.warn("listActionsBatch failed; count={} err={}", actionIds.size(), e.getMessage());
+            log.warn("listActionsBatch failed; recvUserID={} err={}", recvUserID, e.getMessage());
             return List.of();
         }
     }

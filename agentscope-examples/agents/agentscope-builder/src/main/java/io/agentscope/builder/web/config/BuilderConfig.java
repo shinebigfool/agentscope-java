@@ -17,7 +17,6 @@ package io.agentscope.builder.web.config;
 
 import io.agentscope.builder.runtime.BuilderBootstrap;
 import io.agentscope.builder.runtime.config.ChannelConfigEntry;
-import io.agentscope.builder.runtime.session.SessionStore;
 import io.agentscope.builder.web.toolbus.ToolEventBus;
 import io.agentscope.builder.web.toolbus.ToolNotificationMiddleware;
 import io.agentscope.core.model.Model;
@@ -26,10 +25,10 @@ import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.channel.openim.OpenImChannelIntegrator;
-import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.bot.BotDirectory;
-import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
@@ -403,7 +402,7 @@ public class BuilderConfig {
             BuilderBootstrap bootstrap,
             OpenImChannelProperties props,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             @Autowired(required = false) ModelInstallService modelInstallService,
             @Autowired(required = false) AgentBindingStore agentBindingStore,
@@ -414,7 +413,7 @@ public class BuilderConfig {
                 new OpenImChannelIntegrator(
                         props,
                         adminClient,
-                        botLlmClient,
+                        llmClient,
                         botDirectory,
                         modelInstallService,
                         inbox,

@@ -17,7 +17,7 @@ package io.agentscope.extensions.channel.openim.tool;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.agentscope.extensions.channel.openim.bot.ActionMeta;
+import io.agentscope.extensions.channel.openim.model.ActionMeta;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;

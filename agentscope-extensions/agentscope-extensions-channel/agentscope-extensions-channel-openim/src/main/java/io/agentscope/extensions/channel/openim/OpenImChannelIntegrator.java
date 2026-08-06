@@ -16,10 +16,10 @@
 package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.extensions.channel.common.BotLoopGuard;
-import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.bot.BotDirectory;
-import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
@@ -55,7 +55,7 @@ public class OpenImChannelIntegrator {
 
     private final OpenImChannelProperties props;
     private final OpenImServerClient adminClient;
-    private final BotLlmClient botLlmClient;
+    private final LlmClient llmClient;
     private final BotDirectory botDirectory;
     private final ModelInstallService modelInstallService;
     private final RedisStreamInbox inbox;
@@ -70,7 +70,7 @@ public class OpenImChannelIntegrator {
     public OpenImChannelIntegrator(
             OpenImChannelProperties props,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             RedisStreamInbox inbox,
@@ -78,7 +78,7 @@ public class OpenImChannelIntegrator {
         this(
                 props,
                 adminClient,
-                botLlmClient,
+                llmClient,
                 botDirectory,
                 modelInstallService,
                 inbox,
@@ -90,7 +90,7 @@ public class OpenImChannelIntegrator {
     public OpenImChannelIntegrator(
             OpenImChannelProperties props,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             RedisStreamInbox inbox,
@@ -99,7 +99,7 @@ public class OpenImChannelIntegrator {
         this(
                 props,
                 adminClient,
-                botLlmClient,
+                llmClient,
                 botDirectory,
                 modelInstallService,
                 inbox,
@@ -111,7 +111,7 @@ public class OpenImChannelIntegrator {
     public OpenImChannelIntegrator(
             OpenImChannelProperties props,
             OpenImServerClient adminClient,
-            BotLlmClient botLlmClient,
+            LlmClient llmClient,
             BotDirectory botDirectory,
             ModelInstallService modelInstallService,
             RedisStreamInbox inbox,
@@ -120,7 +120,7 @@ public class OpenImChannelIntegrator {
             AgentConfigStore agentConfigStore) {
         this.props = props;
         this.adminClient = adminClient;
-        this.botLlmClient = botLlmClient;
+        this.llmClient = llmClient;
         this.botDirectory = botDirectory;
         this.modelInstallService = modelInstallService;
         this.inbox = inbox;
@@ -148,7 +148,7 @@ public class OpenImChannelIntegrator {
                         OpenImConstants.TYPE,
                         config,
                         adminClient,
-                        botLlmClient,
+                        llmClient,
                         botDirectory,
                         modelInstallService,
                         props.getDefaultBotNickname(),

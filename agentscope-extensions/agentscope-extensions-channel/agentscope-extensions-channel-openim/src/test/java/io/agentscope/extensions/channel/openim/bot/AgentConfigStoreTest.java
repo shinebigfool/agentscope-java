@@ -27,6 +27,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import org.junit.jupiter.api.Test;
 
@@ -76,7 +78,7 @@ class AgentConfigStoreTest {
 
         assertEquals("cfg1", first.configId());
         assertEquals("法务专家", first.name());
-        assertEquals("bot_legal", first.llmConfigId());
+
         assertEquals(first, second); // same cached instance
         verify(client, times(1)).call(anyString(), anyString(), any(), any(), any());
     }

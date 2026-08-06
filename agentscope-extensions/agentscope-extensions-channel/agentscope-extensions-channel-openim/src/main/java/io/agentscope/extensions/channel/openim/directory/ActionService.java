@@ -13,8 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.bot;
+package io.agentscope.extensions.channel.openim.directory;
 
+import io.agentscope.extensions.channel.openim.model.ActionMeta;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient.UserPermissions;
 import java.time.Duration;

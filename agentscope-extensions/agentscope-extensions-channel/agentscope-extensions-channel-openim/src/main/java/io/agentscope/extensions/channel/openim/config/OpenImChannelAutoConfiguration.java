@@ -17,12 +17,12 @@ package io.agentscope.extensions.channel.openim.config;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
-import io.agentscope.extensions.channel.openim.bot.ActionService;
-import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.bot.BotDirectory;
-import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.bot.MongoBotDirectoryStore;
+import io.agentscope.extensions.channel.openim.directory.ActionService;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
+import io.agentscope.extensions.channel.openim.directory.MongoBotDirectoryStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.client.OllamaClient;
 import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
@@ -168,10 +168,10 @@ public class OpenImChannelAutoConfiguration {
      * stores and reply() returns null (falls through to legacy dispatch).
      */
     @Bean
-    public BotLlmClient openimBotLlmClient(
+    public LlmClient openimBotLlmClient(
             @Autowired(required = false) AgentBindingStore bindingStore,
             @Autowired(required = false) AgentConfigStore configStore) {
-        return new BotLlmClient(bindingStore, configStore);
+        return new LlmClient(bindingStore, configStore);
     }
 
     /**
@@ -269,7 +269,7 @@ public class OpenImChannelAutoConfiguration {
     public ConfigRefreshSubscriber openimConfigRefreshSubscriber(
             RedisClient redisClient,
             BotDirectory botDirectory,
-            @Autowired(required = false) BotLlmClient botLlmClient,
+            @Autowired(required = false) LlmClient llmClient,
             @Autowired(required = false) AgentBindingStore agentBindingStore,
             @Autowired(required = false) AgentConfigStore agentConfigStore,
             @Autowired(required = false) ActionService actionService) {

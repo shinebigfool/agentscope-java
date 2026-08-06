@@ -13,12 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.bot;
+package io.agentscope.extensions.channel.openim.directory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.extensions.channel.openim.model.AgentBinding;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,8 +45,6 @@ public class AgentBindingStore {
 
     /** admin-api resolve path; admin-api does the exact→wildcard fallback internally. */
     private static final String RESOLVE_PATH = "/api/agent-binding/resolve";
-
-    private static final String WILDCARD = "*";
 
     private final AdminApiClient adminClient;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -86,11 +86,7 @@ public class AgentBindingStore {
             AgentBinding resolved = resolveFromAdmin(recvId, sendId);
             // Cache the outcome (both positive hits and definite-unbound). Only admin-api failures
             // below skip caching, so a transient error is retried on the next message.
-            if (resolved != null) {
-                cache.put(key, resolved);
-            } else {
-                cache.put(key, UNBOUND_SENTINEL);
-            }
+            cache.put(key, Objects.requireNonNullElse(resolved, UNBOUND_SENTINEL));
             return resolved;
         } catch (Exception e) {
             // Best-effort: a resolve failure must not break message dispatch. Treat as unbound and

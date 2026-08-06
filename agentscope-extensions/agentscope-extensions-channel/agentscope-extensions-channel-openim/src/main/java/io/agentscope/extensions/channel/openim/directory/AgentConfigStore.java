@@ -13,9 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.extensions.channel.openim.bot;
+package io.agentscope.extensions.channel.openim.directory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
