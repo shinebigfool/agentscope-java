@@ -20,14 +20,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.channel.common.BotLoopGuard;
-import io.agentscope.extensions.channel.openim.model.AgentBinding;
-import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.model.AgentConfig;
-import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
+import io.agentscope.extensions.channel.openim.model.AgentBinding;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import io.agentscope.harness.agent.gateway.Gateway;
@@ -434,8 +434,7 @@ public class OpenImChannel implements Channel {
                 ac.model());
         // Single-turn path: use persona_prompt as the system message.
         String systemPrompt = buildPromptPrefix(task, ac.personaPrompt());
-        return llmClient.chat(
-                LlmClient.fromAgentConfig(ac), systemPrompt, task.getQuestion());
+        return llmClient.chat(LlmClient.fromAgentConfig(ac), systemPrompt, task.getQuestion());
     }
 
     /**

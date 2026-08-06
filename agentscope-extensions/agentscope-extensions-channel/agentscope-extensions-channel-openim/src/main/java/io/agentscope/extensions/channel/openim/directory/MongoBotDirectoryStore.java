@@ -25,11 +25,8 @@ import io.agentscope.extensions.channel.openim.constant.BotType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-
 import org.bson.Document;
 import org.bson.conversions.Bson;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Reads the OpenIM MongoDB to identify bots. Ported from {@code

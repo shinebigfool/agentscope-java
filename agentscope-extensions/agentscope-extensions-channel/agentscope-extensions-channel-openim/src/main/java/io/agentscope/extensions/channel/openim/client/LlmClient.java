@@ -25,15 +25,14 @@ import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ModelCreationContext;
 import io.agentscope.core.model.ModelRegistry;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.model.AgentBinding;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-
-import io.agentscope.extensions.channel.openim.model.AgentBinding;
-import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.model.AgentConfig;
-import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

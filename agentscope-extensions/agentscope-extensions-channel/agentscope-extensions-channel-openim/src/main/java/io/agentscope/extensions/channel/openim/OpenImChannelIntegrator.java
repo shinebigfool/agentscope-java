@@ -16,13 +16,13 @@
 package io.agentscope.extensions.channel.openim;
 
 import io.agentscope.extensions.channel.common.BotLoopGuard;
-import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
-import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
-import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
+import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.OpenImInboxConsumer;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;

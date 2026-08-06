@@ -50,6 +50,7 @@ import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.DmScope;
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
+import io.agentscope.harness.agent.memory.MemoryConfig;
 import io.lettuce.core.RedisClient;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -133,6 +134,9 @@ public class BuilderConfig {
 
     @Value("${builder.workspace:${claw.workspace:}}")
     private String workspaceDir;
+
+    @Value("${builder.memory.model:}")
+    private String memoryModel;
 
     // -----------------------------------------------------------------
     //  Model bean — only created when an api-key is set AND no other
@@ -287,6 +291,13 @@ public class BuilderConfig {
                         b.middleware(rbacActionMiddleware);
                     }
                     b.stateStore(stateStore);
+                    // Memory operations (flush + consolidation) use a lightweight model to avoid
+                    // consuming the main model's quota and reduce latency. Configurable via
+                    // builder.memory.model; blank = use the main model.
+                    if (memoryModel != null && !memoryModel.isBlank()) {
+                        b.memory(MemoryConfig.builder().model(memoryModel).build());
+                        log.info("Memory operations using model: {}", memoryModel);
+                    }
                     if (localStore) {
                         b.filesystem(new LocalFilesystemSpec().isolationScope(IsolationScope.USER));
                     } else {

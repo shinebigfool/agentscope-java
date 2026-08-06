@@ -220,10 +220,7 @@ public class SendCardTool extends ToolBase {
             if (bd != null) {
                 botNickname =
                         bd.getBot(botUserId)
-                                .map(
-                                        BotDirectory
-                                                        .BotInfo
-                                                ::nickname)
+                                .map(BotDirectory.BotInfo::nickname)
                                 .filter(n -> !n.isEmpty())
                                 .orElse(botUserId);
             }

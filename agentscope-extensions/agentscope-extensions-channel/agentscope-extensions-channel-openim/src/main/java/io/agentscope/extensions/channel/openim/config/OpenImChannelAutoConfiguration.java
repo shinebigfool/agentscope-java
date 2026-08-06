@@ -17,14 +17,14 @@ package io.agentscope.extensions.channel.openim.config;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
+import io.agentscope.extensions.channel.openim.client.ModelInstallService;
+import io.agentscope.extensions.channel.openim.client.OllamaClient;
 import io.agentscope.extensions.channel.openim.directory.ActionService;
 import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.directory.BotDirectory;
-import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.directory.MongoBotDirectoryStore;
-import io.agentscope.extensions.channel.openim.client.ModelInstallService;
-import io.agentscope.extensions.channel.openim.client.OllamaClient;
 import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
 import io.agentscope.extensions.channel.openim.redis.ConfigRefreshSubscriber;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;

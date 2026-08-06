@@ -50,5 +50,4 @@ public final class AdminApiFields {
     public static final String SOURCE = "source";
     public static final String STATUS = "status";
     public static final String DESCRIPTION = "description";
-
 }

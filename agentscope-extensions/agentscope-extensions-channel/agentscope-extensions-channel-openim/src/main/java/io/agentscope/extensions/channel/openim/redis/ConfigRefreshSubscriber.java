@@ -15,11 +15,11 @@
  */
 package io.agentscope.extensions.channel.openim.redis;
 
+import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.directory.ActionService;
 import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.directory.BotDirectory;
-import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
