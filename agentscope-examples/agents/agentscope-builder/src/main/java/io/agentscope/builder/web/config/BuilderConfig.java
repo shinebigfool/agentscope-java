@@ -30,7 +30,6 @@ import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
@@ -406,7 +405,6 @@ public class BuilderConfig {
             OpenImServerClient adminClient,
             BotLlmClient botLlmClient,
             BotDirectory botDirectory,
-            BotLlmConfigStore botLlmConfigStore,
             @Autowired(required = false) ModelInstallService modelInstallService,
             @Autowired(required = false) AgentBindingStore agentBindingStore,
             @Autowired(required = false) AgentConfigStore agentConfigStore,
@@ -422,8 +420,7 @@ public class BuilderConfig {
                         inbox,
                         idempotency,
                         agentBindingStore,
-                        agentConfigStore,
-                        botLlmConfigStore);
+                        agentConfigStore);
         integrator.integrate(bootstrap.gateway(), bootstrap.channelManager());
         return integrator;
     }

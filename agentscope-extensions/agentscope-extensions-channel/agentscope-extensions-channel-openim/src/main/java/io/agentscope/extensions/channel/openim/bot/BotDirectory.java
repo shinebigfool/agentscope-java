@@ -42,15 +42,13 @@ public class BotDirectory {
     private static final Logger log = LoggerFactory.getLogger(BotDirectory.class);
 
     private final MongoBotDirectoryStore mongoStore;
-    private final MongoBotLlmConfigStore llmConfigStore;
     private volatile Map<String, BotInfo> cache = new HashMap<>();
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
 
-    public BotDirectory(MongoBotDirectoryStore mongoStore, MongoBotLlmConfigStore llmConfigStore) {
+    public BotDirectory(MongoBotDirectoryStore mongoStore) {
         this.mongoStore = mongoStore;
-        this.llmConfigStore = llmConfigStore;
     }
 
     /** A resolved bot identity. */

@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.extensions.channel.openim.bot.ActionMeta;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -55,6 +56,22 @@ public class ActionExecutor {
     // disabled — high actions execute without confirmation, same as pre-HITL behaviour).
     private final HitlService hitlService;
 
+    /** Short-TTL caches for RBAC pre-checks to avoid 3 redundant admin-api calls per action invocation. */
+    private static final long CACHE_TTL_MS = 30_000; // 30 seconds
+
+    private final ConcurrentHashMap<String, CacheEntry<String>> orgIdCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CacheEntry<Boolean>> permCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CacheEntry<ActionMeta>> actionMetaCache =
+            new ConcurrentHashMap<>();
+
+    private record CacheEntry<T>(T value, long expiresAt) {
+        boolean isFresh() {
+            return System.currentTimeMillis() < expiresAt;
+        }
+    }
+
     public ActionExecutor(AdminApiClient adminClient, Duration timeout) {
         this(adminClient, timeout, null);
     }
@@ -80,17 +97,23 @@ public class ActionExecutor {
      * @return the external endpoint's response, or an error JSON string
      */
     public String execute(String userId, String actionName, String inputJson) {
-        // ① Second-pass RBAC: resolve user's real org_id (for path 3: org_action).
-        // "*" (global) only checks paths 1+2; real org_id also checks path 3 (org_action).
-        // MUST come before HITL — never make a user confirm an action they lack permission for.
-        String orgId = adminClient.getUserOrgId(userId);
-        if (!adminClient.checkPermission(userId, orgId, actionName)) {
+        // ① Second-pass RBAC: resolve user's real org_id (cached 30s — rarely changes mid-call).
+        String orgId = getCached(orgIdCache, userId, () -> adminClient.getUserOrgId(userId));
+        // Permission check (cached per user+action+org for 30s).
+        String permKey = userId + "|" + actionName + "|" + orgId;
+        boolean allowed =
+                getCached(
+                        permCache,
+                        permKey,
+                        () -> adminClient.checkPermission(userId, orgId, actionName));
+        if (!allowed) {
             log.warn("action permission denied; user={} action={}", userId, actionName);
             return "{\"error\":\"无权限调用此操作：" + escape(actionName) + "\"}";
         }
 
-        // ② Look up the action's endpoint metadata.
-        ActionMeta action = adminClient.getAction(actionName);
+        // ② Look up the action's endpoint metadata (cached per action for 30s).
+        ActionMeta action =
+                getCached(actionMetaCache, actionName, () -> adminClient.getAction(actionName));
         if (action == null || !action.enabled()) {
             return "{\"error\":\"操作不存在或已停用：" + escape(actionName) + "\"}";
         }
@@ -108,10 +131,12 @@ public class ActionExecutor {
                     actionName);
             return "{\"hitl_pending\":true,\"action\":\""
                     + escape(actionName)
-                    + "\",\"message\":\"此操作为高危操作，需要用户确认后才能执行。"
-                    + "请立即用 send_card 工具发送一张确认卡片给用户"
-                    + "（根据操作类型选择 confirm/form/select），"
-                    + "然后等待用户通过卡片确认。不要重复调用此操作。\"}";
+                    + "\",\"message\":\"此操作为高危操作,已被系统拦截,尚未执行。"
+                    + "请按以下两步处理,切勿跳过: "
+                    + "(1) 如果本轮你尚未发过确认卡片,立即用 send_card 发一张 confirm 卡片,然后结束本轮等待用户确认;"
+                    + "如果本轮你之前已经发过卡片并已收到用户的确认回复,跳到第(2)步,不要再发卡片。 "
+                    + "(2) 用与本次完全相同的 action_name 和参数再次调用 call_action —— 这次系统才会真正执行。"
+                    + "系统永远不会自动执行,这次重调用是你唯一能让操作执行的方式,切勿修改参数或省略。\"}";
         }
 
         // ③ Invoke the real external endpoint.
@@ -139,6 +164,20 @@ public class ActionExecutor {
                     e.getMessage());
             return "{\"error\":\"调用失败：" + escape(e.getMessage()) + "\"}";
         }
+    }
+
+    /** Generic get-or-compute with TTL cache. Falls back to supplier on miss/expiry. */
+    private <V> V getCached(
+            ConcurrentHashMap<String, CacheEntry<V>> cache,
+            String key,
+            java.util.function.Supplier<V> supplier) {
+        CacheEntry<V> entry = cache.get(key);
+        if (entry != null && entry.isFresh()) {
+            return entry.value();
+        }
+        V value = supplier.get();
+        cache.put(key, new CacheEntry<>(value, System.currentTimeMillis() + CACHE_TTL_MS));
+        return value;
     }
 
     /** Best-effort botUserId for audit logging in HitlService (not security-critical). */

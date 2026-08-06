@@ -26,8 +26,6 @@ import io.agentscope.extensions.channel.openim.bot.AgentConfig;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
-import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
@@ -41,7 +39,6 @@ import io.agentscope.harness.agent.gateway.channel.OutboundAddress;
 import io.agentscope.harness.agent.gateway.channel.RouteResult;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -120,12 +117,9 @@ public class OpenImChannel implements Channel {
     // Optional — agent-binding lookup by (recvID, sendID). null when admin-api is unconfigured;
     // dispatch then runs in pure legacy NORMAL/SUPER mode (秘书子系统 C1+A1 skeleton).
     private final AgentBindingStore agentBindingStore;
-    // Optional — agent-config lookup (persona + llm_config reference). null when admin-api is
+    // Optional — agent-config lookup (persona + model credentials). null when admin-api is
     // unconfigured; a binding hit then can't resolve a config and falls through to legacy.
     private final AgentConfigStore agentConfigStore;
-    // The store behind BotLlmClient — needed by dispatchByConfig to resolve an agent_config's
-    // llm_config_id (→ bot_llm_config) for model credentials. Nullable for the same reason.
-    private final BotLlmConfigStore botLlmConfigStore;
     // Optional — per-peer loop guard (prevents bot-to-bot reply loops). Uses the shared
     // BotLoopGuard from channel-common (same as DingTalk/Feishu). null when not wired.
     private BotLoopGuard botLoopGuard;
@@ -149,7 +143,6 @@ public class OpenImChannel implements Channel {
                 modelInstallService,
                 defaultBotNickname,
                 null,
-                null,
                 null);
     }
 
@@ -171,7 +164,6 @@ public class OpenImChannel implements Channel {
                 modelInstallService,
                 defaultBotNickname,
                 agentBindingStore,
-                null,
                 null);
     }
 
@@ -184,8 +176,7 @@ public class OpenImChannel implements Channel {
             ModelInstallService modelInstallService,
             String defaultBotNickname,
             AgentBindingStore agentBindingStore,
-            AgentConfigStore agentConfigStore,
-            BotLlmConfigStore botLlmConfigStore) {
+            AgentConfigStore agentConfigStore) {
         this.channelId = Objects.requireNonNull(channelId, "channelId");
         this.config = Objects.requireNonNull(config, "config");
         this.router = new ChannelRouter(config.defaultAgentId());
@@ -196,7 +187,6 @@ public class OpenImChannel implements Channel {
         this.defaultBotNickname = defaultBotNickname != null ? defaultBotNickname : "AgentScope";
         this.agentBindingStore = agentBindingStore; // nullable — admin-api unconfigured
         this.agentConfigStore = agentConfigStore; // nullable — admin-api unconfigured
-        this.botLlmConfigStore = botLlmConfigStore; // nullable — but always wired in practice
         INSTANCE = this;
     }
 
@@ -393,8 +383,8 @@ public class OpenImChannel implements Channel {
      * @return the reply text, or {@code null} to fall through to legacy dispatch
      */
     private String dispatchByConfig(OpenImTask task, AgentBinding binding) {
-        if (botLlmClient == null || botLlmConfigStore == null) {
-            // Can't execute a config without the LLM client/credentials store — fall through.
+        if (botLlmClient == null) {
+            // Can't execute a config without the LLM client — fall through.
             return null;
         }
         AgentConfig ac = agentConfigStore.getConfig(binding.agentConfigId());
@@ -411,9 +401,6 @@ public class OpenImChannel implements Channel {
         }
 
         // Gateway path: stateful agent with memory + tools (e.g. secretary).
-        // The Gateway reuses the shared HarnessAgent (same as super bots), but the persona comes
-        // from agent_config.persona_prompt instead of AdminSystemPrompts, and the session is
-        // isolated by (botUserID, askUserID) via the InboundMessage peer key.
         if (ac.shouldUseGateway()) {
             if (gateway == null) {
                 log.warn(
@@ -427,26 +414,28 @@ public class OpenImChannel implements Channel {
         }
 
         // Single-turn path: BotLlmClient.chat with persona as system prompt.
-        // llm_config_id references bot_llm_config.bot_id — resolve the model credentials.
-        Optional<MongoBotLlmConfigStore.BotLlmConfig> cfgOpt =
-                botLlmConfigStore.getConfig(ac.llmConfigId());
-        if (cfgOpt.isEmpty()) {
+        // Model credentials are now embedded in AgentConfig (merged from bot_llm_config).
+        if (!ac.hasModelConfig()) {
             log.warn(
-                    "agent config {} references missing llm_config {}; fall through; task={}",
+                    "agent config {} has no model credentials (provider/model missing);"
+                            + " fall through; task={}",
                     ac.configId(),
-                    ac.llmConfigId(),
                     task.getTaskId());
             return null;
         }
         log.info(
-                "dispatching by agent config; task={} op={} binding={} config={} llm_config={}",
+                "dispatching by agent config; task={} op={} binding={} config={} provider={}"
+                        + " model={}",
                 task.getTaskId(),
                 task.getOperationId(),
                 binding.bindingId(),
                 ac.configId(),
-                ac.llmConfigId());
+                ac.provider(),
+                ac.model());
+        // Single-turn path: use persona_prompt as the system message.
         String systemPrompt = buildPromptPrefix(task, ac.personaPrompt());
-        return botLlmClient.chat(cfgOpt.get(), systemPrompt, task.getQuestion());
+        return botLlmClient.chat(
+                BotLlmClient.fromAgentConfig(ac), systemPrompt, task.getQuestion());
     }
 
     /**

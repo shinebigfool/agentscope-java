@@ -100,6 +100,10 @@ public class RbacActionMiddleware implements MiddlewareBase {
         }
         sb.append("注意：list_conversations、read_conversation、send_card 是独立工具，直接调用即可，");
         sb.append("不要通过 call_action 调用。\n");
+        sb.append("重要：每个操作在收到结果后不要无意义地重复调用。\n");
+        sb.append("例外（关键）：高危操作（hitl_pending 为 true）必须重调。流程是：第一次调用会被拦截并要求确认；");
+        sb.append("你发卡片让用户确认，用户在卡片上点确认后，你必须用与第一次完全相同的 action_name 和参数");
+        sb.append("再次调用 call_action —— 只有这次重调才会真正执行。这是系统设计，不是重复，切勿跳过。\n");
         return sb.toString();
     }
 }

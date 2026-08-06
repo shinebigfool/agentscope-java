@@ -34,74 +34,62 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Single-turn LLM client for normal bots. Resolves the model via the agentscope {@link ModelRegistry}
- * SPI, so any provider on the classpath (dashscope / openai / anthropic / gemini / ollama / ...) is
- * supported without code changes here. The bot's config {@code provider} + {@code model} are joined
- * into a SPI model id ({@code "<provider>:<model>"}); {@code apiKey} / {@code endpoint} flow through
- * {@link ModelCreationContext}. Uses the bot's own model/apiKey/systemPrompt. No memory, no tools.
+ * SPI, so any provider on the classpath (dashscope / openai / ollama / ...) is supported without code
+ * changes here.
+ *
+ * <p>2026-08-05 refactor: model credentials are now read from {@link AgentConfig} (merged from the
+ * former {@code bot_llm_config} table). The {@link #reply} method resolves the agent_config via
+ * {@link AgentBindingStore} + {@link AgentConfigStore}; {@link #chat} accepts model credentials
+ * directly (extracted from AgentConfig by the caller).
  *
  * <p>Model instances are cached per <em>credential fingerprint</em> (provider + endpoint + model +
- * key) and invalidated when the {@link BotLlmConfigStore} version bumps (i.e. a refresh detected
- * config changes). The same llm_config referenced by multiple agent bindings shares one cached
- * Model instance.
- *
- * <p>Two entry points share the model-resolution logic:
- *
- * <ul>
- *   <li>{@link #reply(String, String)} — normal-bot path, uses the bot's own {@code system_prompt}.
- *   <li>{@link #chat(MongoBotLlmConfigStore.BotLlmConfig, String, String)} — agent-config path
- *       (dispatchByConfig), takes the system prompt as a parameter (the agent_config persona).
- * </ul>
+ * key) and invalidated when the {@link AgentConfigStore} version bumps.
  */
 public class BotLlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(BotLlmClient.class);
 
-    private final BotLlmConfigStore configStore;
+    private final AgentBindingStore bindingStore;
+    private final AgentConfigStore configStore;
 
     /** Cache key → Model. Keyed by credential fingerprint (provider + endpoint + model + key). */
     private final Map<String, Model> modelCache = new ConcurrentHashMap<>();
 
-    // Initialized to the store's version at construction time so the first call doesn't
-    // unnecessarily clear the (empty) cache. Subsequent bumps are detected naturally.
-    private volatile long cachedVersion;
-
-    public BotLlmClient(BotLlmConfigStore configStore) {
+    public BotLlmClient(AgentBindingStore bindingStore, AgentConfigStore configStore) {
+        this.bindingStore = bindingStore;
         this.configStore = configStore;
-        this.cachedVersion = configStore.version();
     }
 
     /**
-     * Calls the bot's configured LLM for a single-turn reply, using the bot's own {@code
-     * system_prompt} from its bot_llm_config.
+     * Calls the bot's configured LLM for a single-turn reply, using the agent_config's {@code
+     * system_prompt} (single-turn mode).
      *
-     * @param botId the normal bot's userId
+     * @param botUserId the normal bot's userId
      * @param question the user's text
-     * @return the LLM's reply text, or {@code null} if the bot has no config or the call produced
-     *     no text
+     * @return the LLM's reply text, or {@code null} if no config or the call produced no text
      */
-    public String reply(String botId, String question) {
-        MongoBotLlmConfigStore.BotLlmConfig cfg = configStore.getConfig(botId).orElse(null);
-        if (cfg == null) {
-            log.warn("no llm config for normal bot {}; skipping reply", botId);
+    public String reply(String botUserId, String question) {
+        AgentConfig ac = resolveAgentConfig(botUserId);
+        if (ac == null || !ac.hasModelConfig()) {
+            log.warn(
+                    "no agent config with model credentials for normal bot {}; skipping reply",
+                    botUserId);
             return null;
         }
-        return chat(cfg, cfg.systemPrompt(), question);
+        return chat(fromAgentConfig(ac), ac.personaPrompt(), question);
     }
 
     /**
-     * Single-turn LLM reply with an explicit system prompt. Used by {@code dispatchByConfig} to
-     * apply an agent_config persona on top of a referenced bot_llm_config's model credentials.
-     * Model resolution/caching is shared with {@link #reply(String, String)}.
+     * Single-turn LLM reply with explicit model credentials and system prompt. Used by {@code
+     * dispatchByConfig} to apply an agent_config persona on top of the config's own model credentials.
      *
-     * @param cfg the model credentials (provider/model/endpoint/apiKey) — typically looked up via
-     *     {@code BotLlmConfigStore.getConfig(agentConfig.llmConfigId())}
-     * @param systemPrompt the persona/system prompt (from agent_config); null/empty omits it
+     * @param creds the model credentials (provider/model/endpoint/apiKey) — extracted from AgentConfig
+     * @param systemPrompt the persona/system prompt; null/empty omits it
      * @param question the user's text
      * @return the LLM's reply text, or {@code null} if the call produced no text
      */
-    public String chat(
-            MongoBotLlmConfigStore.BotLlmConfig cfg, String systemPrompt, String question) {
-        Model model = getOrCreateModel(cfg);
+    public String chat(ModelCredentials creds, String systemPrompt, String question) {
+        Model model = getOrCreateModel(creds);
         List<Msg> messages = new ArrayList<>(2);
         if (systemPrompt != null && !systemPrompt.isEmpty()) {
             messages.add(new SystemMessage(systemPrompt));
@@ -114,46 +102,48 @@ public class BotLlmClient {
         return extractText(resp.getContent());
     }
 
-    private Model getOrCreateModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
-        invalidateIfStale();
-        String key = fingerprint(cfg);
-        return modelCache.computeIfAbsent(key, k -> buildModel(cfg));
-    }
-
-    /** When the config-store version changes, drop all cached models (configs may have changed). */
-    private void invalidateIfStale() {
-        long current = configStore.version();
-        if (current != cachedVersion) {
-            modelCache.clear();
-            cachedVersion = current;
+    /** Resolve agent_config for a bot user_id via binding (recv=user_id, send=*). */
+    private AgentConfig resolveAgentConfig(String botUserId) {
+        if (bindingStore == null || configStore == null) {
+            return null;
         }
+        AgentBinding binding = bindingStore.resolve(botUserId, "*");
+        if (binding == null) {
+            return null;
+        }
+        return configStore.getConfig(binding.agentConfigId());
     }
 
-    /**
-     * Builds the model via {@link ModelRegistry} SPI dispatch.
-     *
-     * <p>The bot config's {@code provider} + {@code model} are joined into a SPI model id of the form
-     * {@code "<provider>:<model>"} (e.g. {@code "dashscope:qwen-turbo"}, {@code "ollama:qwen2.5"}).
-     * The first SPI provider whose {@code supports(modelId)} matches is selected, so adding a new
-     * provider only requires putting its extension jar on the classpath — no code change here. This
-     * includes ollama: the {@code agentscope-extensions-model-ollama} jar provides the SPI provider;
-     * there is no ollama-specific branch in this client.
-     */
-    private static Model buildModel(MongoBotLlmConfigStore.BotLlmConfig cfg) {
-        String provider = normalizeProvider(cfg.provider());
-        String modelName = trimToNull(cfg.model());
+    /** Extract model credentials from an AgentConfig into the transport record. */
+    public static ModelCredentials fromAgentConfig(AgentConfig ac) {
+        return new ModelCredentials(ac.provider(), ac.model(), ac.endpoint(), ac.apiKey());
+    }
+
+    private Model getOrCreateModel(ModelCredentials creds) {
+        String key = fingerprint(creds);
+        return modelCache.computeIfAbsent(key, k -> buildModel(creds));
+    }
+
+    /** When the config-store cache is refreshed, drop all cached models. */
+    public void invalidateCache() {
+        modelCache.clear();
+    }
+
+    private static Model buildModel(ModelCredentials creds) {
+        String provider = normalizeProvider(creds.provider());
+        String modelName = trimToNull(creds.model());
         if (provider == null || modelName == null) {
             throw new IllegalArgumentException(
-                    "bot llm config is missing provider or model; provider="
-                            + cfg.provider()
+                    "agent config is missing provider or model; provider="
+                            + creds.provider()
                             + " model="
                             + modelName);
         }
         String modelId = provider + ":" + modelName;
         ModelCreationContext ctx =
                 ModelCreationContext.builder()
-                        .apiKey(trimToNull(cfg.apiKey()))
-                        .baseUrl(normalizeEndpoint(cfg, provider))
+                        .apiKey(trimToNull(creds.apiKey()))
+                        .baseUrl(normalizeEndpoint(creds.endpoint(), provider))
                         .stream(false)
                         .cachePolicy(CachePolicy.ENABLED)
                         .cacheId(modelId)
@@ -161,38 +151,18 @@ public class BotLlmClient {
         return ModelRegistry.resolve(modelId, ctx);
     }
 
-    /**
-     * Picks the endpoint to pass to the provider.
-     *
-     * <p>The {@code endpoint} field in mongo historically stores the DashScope <em>OpenAI-compatible
-     * mode</em> URL ({@code .../compatible-mode/v1}). That URL is only valid for the {@code openai}
-     * provider; feeding it to a native SDK (e.g. {@code dashscope}) makes the SDK append its native
-     * API path and yields HTTP 404. To stay backward-compatible without requiring a data migration,
-     * we drop the endpoint whenever it looks like a compatible-mode URL and the provider is not
-     * {@code openai}; the native SDK then falls back to its built-in default base URL.
-     *
-     * <p>Similarly, ollama endpoints historically carry a trailing {@code /v1} (because ollama bots
-     * used to be served by the OpenAI-compatible {@code OpenAIChatModel}, whose path is {@code
-     * /v1/chat/completions}). Now that ollama is resolved via the SPI {@code OllamaChatModel}, which
-     * hits the native {@code /api/chat}, the trailing {@code /v1} must be stripped — otherwise the
-     * client builds {@code .../v1/api/chat} and Ollama returns 404. This lets existing {@code
-     * bot_llm_config} records with {@code .../v1} endpoints keep working unchanged.
-     */
-    private static String normalizeEndpoint(
-            MongoBotLlmConfigStore.BotLlmConfig cfg, String provider) {
-        String endpoint = trimToNull(cfg.endpoint());
-        if (endpoint == null) {
+    private static String normalizeEndpoint(String endpoint, String provider) {
+        String ep = trimToNull(endpoint);
+        if (ep == null) {
             return null;
         }
-        if (endpoint.contains("compatible-mode") && !provider.equals("openai")) {
-            // compatible-mode URL is OpenAI-protocol only; let the native SDK use its default.
+        if (ep.contains("compatible-mode") && !provider.equals("openai")) {
             return null;
         }
-        if ("ollama".equalsIgnoreCase(provider) && endpoint.endsWith("/v1")) {
-            // Ollama native API (/api/chat) lives at the root; strip the OpenAI-style /v1 suffix.
-            return endpoint.substring(0, endpoint.length() - 3);
+        if ("ollama".equalsIgnoreCase(provider) && ep.endsWith("/v1")) {
+            return ep.substring(0, ep.length() - 3);
         }
-        return endpoint;
+        return ep;
     }
 
     private static String normalizeProvider(String raw) {
@@ -211,8 +181,14 @@ public class BotLlmClient {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static String fingerprint(MongoBotLlmConfigStore.BotLlmConfig cfg) {
-        return cfg.provider() + "|" + cfg.endpoint() + "|" + cfg.model() + "|" + cfg.apiKey();
+    private static String fingerprint(ModelCredentials creds) {
+        return creds.provider()
+                + "|"
+                + creds.endpoint()
+                + "|"
+                + creds.model()
+                + "|"
+                + creds.apiKey();
     }
 
     private static String extractText(List<ContentBlock> content) {
@@ -224,4 +200,10 @@ public class BotLlmClient {
         }
         return sb.toString();
     }
+
+    /**
+     * Transport record for model credentials, extracted from AgentConfig. Decouples BotLlmClient's
+     * model-resolution logic from the full AgentConfig record.
+     */
+    public record ModelCredentials(String provider, String model, String endpoint, String apiKey) {}
 }

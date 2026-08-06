@@ -20,7 +20,6 @@ import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
 import io.agentscope.extensions.channel.openim.constant.OpenImConstants;
@@ -63,12 +62,9 @@ public class OpenImChannelIntegrator {
     private final IdempotencyGuard idempotency;
     // Optional — only set when admin-api is configured (enables (recvID,sendID) binding lookup).
     private final AgentBindingStore agentBindingStore;
-    // Optional — agent-config lookup (persona + llm_config reference). null when admin-api is
+    // Optional — agent-config lookup (persona + model credentials). null when admin-api is
     // unconfigured; a binding hit then can't resolve a config and falls through to legacy.
     private final AgentConfigStore agentConfigStore;
-    // Needed by dispatchByConfig to resolve an agent_config's llm_config_id for model credentials.
-    // In practice always wired (BotLlmClient depends on it), but kept nullable for symmetry.
-    private final BotLlmConfigStore botLlmConfigStore;
     private OpenImInboxConsumer consumer;
 
     public OpenImChannelIntegrator(
@@ -87,7 +83,6 @@ public class OpenImChannelIntegrator {
                 modelInstallService,
                 inbox,
                 idempotency,
-                null,
                 null,
                 null);
     }
@@ -110,7 +105,6 @@ public class OpenImChannelIntegrator {
                 inbox,
                 idempotency,
                 agentBindingStore,
-                null,
                 null);
     }
 
@@ -123,8 +117,7 @@ public class OpenImChannelIntegrator {
             RedisStreamInbox inbox,
             IdempotencyGuard idempotency,
             AgentBindingStore agentBindingStore,
-            AgentConfigStore agentConfigStore,
-            BotLlmConfigStore botLlmConfigStore) {
+            AgentConfigStore agentConfigStore) {
         this.props = props;
         this.adminClient = adminClient;
         this.botLlmClient = botLlmClient;
@@ -134,7 +127,6 @@ public class OpenImChannelIntegrator {
         this.idempotency = idempotency;
         this.agentBindingStore = agentBindingStore;
         this.agentConfigStore = agentConfigStore;
-        this.botLlmConfigStore = botLlmConfigStore;
     }
 
     /**
@@ -161,8 +153,7 @@ public class OpenImChannelIntegrator {
                         modelInstallService,
                         props.getDefaultBotNickname(),
                         agentBindingStore,
-                        agentConfigStore,
-                        botLlmConfigStore);
+                        agentConfigStore);
         channel.init(gateway);
         // Per-peer loop guard (same BotLoopGuard used by DingTalk/Feishu). Prevents bot-to-bot
         // reply loops via sliding-window throttle (default: 20 events / 60s, then 60s cooldown).

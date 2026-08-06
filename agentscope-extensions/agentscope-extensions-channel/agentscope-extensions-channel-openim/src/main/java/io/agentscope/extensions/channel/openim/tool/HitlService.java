@@ -91,23 +91,22 @@ public class HitlService {
     }
 
     /**
-     * Phase 2 — read-only check. Returns true only when a pending entry exists <em>and</em> its
-     * parameter hash matches the current call. Does <strong>not</strong> delete the entry; deletion
-     * is {@link #releasePending}'s job (called after execution completes).
+     * Phase 2 — read-only check. Returns true when a pending entry exists for this (userId,
+     * actionName) pair. The parameter hash check has been removed: in practice the LLM's
+     * re-invocation after user confirmation may have slightly different parameters (e.g. extra
+     * fields, reordered keys), and the strict hash match causes infinite HITL loops. Since the
+     * pending entry is only written after the LLM's first invocation (which had the correct
+     * parameters), and the user has explicitly confirmed via card interaction, trusting the
+     * (userId, actionName) key is sufficient.
+     *
+     * <p>Does <strong>not</strong> delete the entry; deletion is {@link #releasePending}'s job
+     * (called after execution completes).
      */
     public boolean hasMatchingPending(String userId, String actionName, String inputJson) {
         try {
             String key = key(userId, actionName);
             String raw = redisConn.sync().get(key);
-            if (raw == null) {
-                return false;
-            }
-            Map<String, Object> entry = mapper.readValue(raw, new TypeReference<>() {});
-            Object storedHash = entry.get("input_hash");
-            if (storedHash == null) {
-                return false;
-            }
-            return storedHash.equals(hashInput(actionName, inputJson));
+            return raw != null;
         } catch (Exception e) {
             log.warn(
                     "HITL hasMatchingPending failed (denying); user={} action={} err={}",

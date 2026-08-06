@@ -39,7 +39,8 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li><b>Super bots</b>: {@code user} collection where {@code app_manger_level=2} (NOT 4 —
  *       OpenIM refuses tokens for level&gt;=3).
- *   <li><b>Normal bot ids</b>: {@code bot_llm_config} collection where {@code enabled != false}.
+ *   <li><b>Normal bot ids</b>: {@code agent_binding} collection where {@code enabled != false}
+ *       (2026-08-05 refactor: was bot_llm_config, now merged into agent_config).
  * </ul>
  */
 public class MongoBotDirectoryStore {
@@ -50,11 +51,11 @@ public class MongoBotDirectoryStore {
     public static final int SUPER_BOT_LEVEL = 2;
 
     private static final String COLL_USER = "user";
-    private static final String COLL_BOT_LLM_CONFIG = "bot_llm_config";
+    private static final String COLL_AGENT_BINDING = "agent_binding";
     private static final String FIELD_USER_ID = "user_id";
     private static final String FIELD_NICKNAME = "nickname";
     private static final String FIELD_APP_MANGER_LEVEL = "app_manger_level";
-    private static final String FIELD_BOT_ID = "bot_id";
+    private static final String FIELD_RECV_ID = "recv_id";
     private static final String FIELD_ENABLED = "enabled";
 
     private final MongoClient mongoClient;
@@ -80,25 +81,25 @@ public class MongoBotDirectoryStore {
         return result;
     }
 
-    /** Returns the bot_ids of all normal bots (bot_llm_config with enabled != false). */
+    /**
+     * Returns the bot_ids of all normal bots (agent_binding with enabled != false). 2026-08-05
+     * refactor: was bot_llm_config, now reads agent_binding (recv_id = bot userId).
+     */
     public List<BotDirectory.BotInfo> findNormalBots() {
         MongoDatabase db = mongoClient.getDatabase(databaseName);
-        MongoCollection<Document> coll = db.getCollection(COLL_BOT_LLM_CONFIG);
+        MongoCollection<Document> coll = db.getCollection(COLL_AGENT_BINDING);
         Bson matchStage = Aggregates.match(Filters.ne(FIELD_ENABLED, false));
         Bson lookupStage =
                 Aggregates.lookup(
-                        COLL_USER, // 要关联的表名
-                        FIELD_BOT_ID, // COLL_BOT_LLM_CONFIG 表中的关联字段
-                        FIELD_USER_ID, // COLL_USER 表中的关联字段
-                        "joined_user" // 联表结果存放的临时数组名
-                        );
+                        COLL_USER,
+                        FIELD_RECV_ID, // agent_binding 中的关联字段
+                        FIELD_USER_ID, // user 表中的关联字段
+                        "joined_user");
         Bson projectStage =
                 new Document(
                         "$project",
                         new Document()
-                                // 保留原本的 bot_id (1表示保留)
-                                .append(FIELD_BOT_ID, 1)
-                                // 从联表出来的临时数组中，取第一个元素的 nickname 字段
+                                .append(FIELD_RECV_ID, 1)
                                 .append(
                                         FIELD_NICKNAME,
                                         new Document(
@@ -107,7 +108,7 @@ public class MongoBotDirectoryStore {
         List<Bson> pipeline = Arrays.asList(matchStage, lookupStage, projectStage);
         List<BotDirectory.BotInfo> result = new ArrayList<>();
         for (Document doc : coll.aggregate(pipeline)) {
-            String botId = doc.getString(FIELD_BOT_ID);
+            String botId = doc.getString(FIELD_RECV_ID);
             String nickname = doc.getString(FIELD_NICKNAME);
             result.add(new BotDirectory.BotInfo(botId, nickname, BotType.NORMAL, AdminRole.NONE));
         }

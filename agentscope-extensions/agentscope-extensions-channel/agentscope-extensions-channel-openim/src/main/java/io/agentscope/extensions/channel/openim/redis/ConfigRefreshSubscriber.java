@@ -19,7 +19,7 @@ import io.agentscope.extensions.channel.openim.bot.ActionService;
 import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
-import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
+import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
@@ -28,11 +28,12 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Subscribes to the {@code openim:bridge:config-refresh} Redis Pub/Sub channel and refreshes the
- * {@link BotDirectory} + {@link BotLlmConfigStore} when admin-api publishes a notification (after a
- * bot_llm_config or user change). Ported from {@code openim-bot-bridge/internal/configrefresh}.
+ * {@link BotDirectory} when admin-api publishes a notification (after a agent_config or user
+ * change).
  *
  * <p>This provides instant config propagation (sub-second), complementing the 5-minute polling
- * fallback that {@link BotDirectory}/{@link BotLlmConfigStore} already run.
+ * fallback that {@link BotDirectory} already runs. When {@link BotLlmClient} is present, its model
+ * cache is also invalidated.
  *
  * <p>Channel name matches {@code openim-admin/internal/config.RefreshChan} and bridge's {@code
  * RefreshChan} — all three services must use the same value.
@@ -46,7 +47,8 @@ public class ConfigRefreshSubscriber {
 
     private final RedisClient redisClient;
     private final BotDirectory botDirectory;
-    private final BotLlmConfigStore llmConfigStore;
+    // Optional — BotLlmClient model cache invalidation (replaces former BotLlmConfigStore.refresh).
+    private BotLlmClient botLlmClient;
     // Optional — only present when admin-api is configured (AgentBindingStore is conditional).
     private AgentBindingStore agentBindingStore;
     // Optional — same condition as agentBindingStore (AgentConfigStore is conditional).
@@ -56,11 +58,14 @@ public class ConfigRefreshSubscriber {
 
     private volatile StatefulRedisPubSubConnection<String, String> pubSubConn;
 
-    public ConfigRefreshSubscriber(
-            RedisClient redisClient, BotDirectory botDirectory, BotLlmConfigStore llmConfigStore) {
+    public ConfigRefreshSubscriber(RedisClient redisClient, BotDirectory botDirectory) {
         this.redisClient = redisClient;
         this.botDirectory = botDirectory;
-        this.llmConfigStore = llmConfigStore;
+    }
+
+    /** Optionally attaches the BotLlmClient so its model cache is invalidated on refresh. */
+    public void setBotLlmClient(BotLlmClient botLlmClient) {
+        this.botLlmClient = botLlmClient;
     }
 
     /**
@@ -119,10 +124,12 @@ public class ConfigRefreshSubscriber {
         } catch (Exception e) {
             log.warn("bot directory refresh failed (pub/sub): {}", e.getMessage());
         }
-        try {
-            llmConfigStore.refresh();
-        } catch (Exception e) {
-            log.warn("bot llm config refresh failed (pub/sub): {}", e.getMessage());
+        if (botLlmClient != null) {
+            try {
+                botLlmClient.invalidateCache();
+            } catch (Exception e) {
+                log.warn("bot llm client cache invalidate failed (pub/sub): {}", e.getMessage());
+            }
         }
         if (agentBindingStore != null) {
             try {

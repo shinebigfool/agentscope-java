@@ -19,15 +19,19 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * An agent configuration (persona + model reference), mirroring {@code agent_config} on admin-api
- * (秘书子系统 C2).
+ * An agent configuration (persona + model credentials), mirroring {@code agent_config} on admin-api.
  *
- * <p>Referenced by {@link AgentBinding#agentConfigId()}. On a binding hit, {@code dispatchByConfig}
- * looks this up and uses {@link #personaPrompt()} as the system prompt while resolving the model
- * credentials via {@link #llmConfigId()} (which references {@code bot_llm_config.bot_id}).
+ * <p>2026-08-05 refactor: model credentials (provider/model/endpoint/api_key/temperature) from
+ * the former {@code bot_llm_config} table have been merged into this record. The old {@code
+ * llm_config_id} indirect reference and {@code system_prompt} field are removed — {@code
+ * persona_prompt} is the single persona field used in both modes:
+ * <ul>
+ *   <li>{@code use_gateway=false} (single-turn): {@code BotLlmClient.chat()} uses it as system msg.
+ *   <li>{@code use_gateway=true} (agent): prepended to user message.
+ * </ul>
  *
- * <p>Reserved fields ({@code policy_id}, {@code skill_ids}, {@code cross_conv_access}) are returned
- * by admin-api but not consumed by this round (C3/D will use them); they're tolerated via {@link
+ * <p>Reserved fields ({@code policy_id}, {@code skill_ids}, {@code cross_conv_access}) are
+ * returned by admin-api but not consumed by this round; tolerated via {@link
  * JsonIgnoreProperties}.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -35,10 +39,15 @@ public record AgentConfig(
         @JsonProperty("config_id") String configId,
         @JsonProperty("name") String name,
         @JsonProperty("persona_prompt") String personaPrompt,
-        @JsonProperty("llm_config_id") String llmConfigId,
         @JsonProperty("memory_scope") String memoryScope,
         @JsonProperty("enabled") Boolean enabled,
         @JsonProperty("use_gateway") Boolean useGateway,
+        // Model credentials (merged from bot_llm_config):
+        @JsonProperty("provider") String provider,
+        @JsonProperty("model") String model,
+        @JsonProperty("endpoint") String endpoint,
+        @JsonProperty("api_key") String apiKey,
+        @JsonProperty("temperature") double temperature,
         @JsonProperty("created_time") String createdTime,
         @JsonProperty("update_time") String updateTime) {
 
@@ -53,10 +62,16 @@ public record AgentConfig(
     /**
      * Whether this config should route through the Gateway (stateful, tool-capable) instead of the
      * single-turn {@code BotLlmClient.chat()} path. {@code null}/{@code false} = single-turn,
-     * {@code true} = Gateway path with memory + tools. (Record accessor returns the raw Boolean;
-     * this helper unwraps it for convenience.)
+     * {@code true} = Gateway path with memory + tools.
      */
     public boolean shouldUseGateway() {
         return useGateway != null && useGateway;
+    }
+
+    /**
+     * Whether this config has model credentials configured (provider + model + apiKey all non-blank).
+     */
+    public boolean hasModelConfig() {
+        return provider != null && !provider.isBlank() && model != null && !model.isBlank();
     }
 }

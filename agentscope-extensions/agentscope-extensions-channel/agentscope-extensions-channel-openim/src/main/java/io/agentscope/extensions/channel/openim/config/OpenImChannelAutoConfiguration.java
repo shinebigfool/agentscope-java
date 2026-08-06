@@ -22,9 +22,7 @@ import io.agentscope.extensions.channel.openim.bot.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.bot.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.bot.BotDirectory;
 import io.agentscope.extensions.channel.openim.bot.BotLlmClient;
-import io.agentscope.extensions.channel.openim.bot.BotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.bot.MongoBotDirectoryStore;
-import io.agentscope.extensions.channel.openim.bot.MongoBotLlmConfigStore;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.client.OllamaClient;
 import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
@@ -148,22 +146,14 @@ public class OpenImChannelAutoConfiguration {
         return new MongoBotDirectoryStore(mongoClient, props.getMongo().getDatabase());
     }
 
-    @Bean
-    public MongoBotLlmConfigStore openimMongoBotLlmConfigStore(
-            MongoClient mongoClient, OpenImChannelProperties props) {
-        return new MongoBotLlmConfigStore(mongoClient, props.getMongo().getDatabase());
-    }
-
     /**
-     * The bot directory: loads super bots (level=2) and normal bot ids (bot_llm_config) into memory,
+     * The bot directory: loads super bots (level=2) and normal bot ids (agent_binding) into memory,
      * refreshed periodically.
      */
     @Bean(destroyMethod = "stop")
     public BotDirectory openimBotDirectory(
-            MongoBotDirectoryStore dirStore,
-            MongoBotLlmConfigStore llmStore,
-            OpenImChannelProperties props) {
-        BotDirectory directory = new BotDirectory(dirStore, llmStore);
+            MongoBotDirectoryStore dirStore, OpenImChannelProperties props) {
+        BotDirectory directory = new BotDirectory(dirStore);
         directory.refresh();
         Duration interval = Duration.ofMinutes(props.getMongo().getBotRefreshIntervalMinutes());
         directory.startAutoRefresh(interval);
@@ -172,25 +162,16 @@ public class OpenImChannelAutoConfiguration {
     }
 
     /**
-     * The normal-bot LLM config store, refreshed periodically.
-     */
-    @Bean(destroyMethod = "stop")
-    public BotLlmConfigStore openimBotLlmConfigStore(
-            MongoBotLlmConfigStore mongoStore, OpenImChannelProperties props) {
-        BotLlmConfigStore store = new BotLlmConfigStore(mongoStore);
-        store.refresh();
-        Duration interval = Duration.ofMinutes(props.getMongo().getBotRefreshIntervalMinutes());
-        store.startAutoRefresh(interval);
-        log.info("bot llm config store initialized; refreshInterval={}m", interval.toMinutes());
-        return store;
-    }
-
-    /**
-     * Single-turn LLM client for normal bots (uses their own model/endpoint/key).
+     * Single-turn LLM client for normal bots (uses agent_config's model/endpoint/key).
+     * 2026-08-05 refactor: reads model credentials from AgentConfig (merged from bot_llm_config).
+     * Binding/config stores are optional — when admin-api is not configured, the client has null
+     * stores and reply() returns null (falls through to legacy dispatch).
      */
     @Bean
-    public BotLlmClient openimBotLlmClient(BotLlmConfigStore configStore) {
-        return new BotLlmClient(configStore);
+    public BotLlmClient openimBotLlmClient(
+            @Autowired(required = false) AgentBindingStore bindingStore,
+            @Autowired(required = false) AgentConfigStore configStore) {
+        return new BotLlmClient(bindingStore, configStore);
     }
 
     /**
@@ -288,12 +269,11 @@ public class OpenImChannelAutoConfiguration {
     public ConfigRefreshSubscriber openimConfigRefreshSubscriber(
             RedisClient redisClient,
             BotDirectory botDirectory,
-            BotLlmConfigStore llmConfigStore,
+            @Autowired(required = false) BotLlmClient botLlmClient,
             @Autowired(required = false) AgentBindingStore agentBindingStore,
             @Autowired(required = false) AgentConfigStore agentConfigStore,
             @Autowired(required = false) ActionService actionService) {
-        ConfigRefreshSubscriber subscriber =
-                new ConfigRefreshSubscriber(redisClient, botDirectory, llmConfigStore);
+        ConfigRefreshSubscriber subscriber = new ConfigRefreshSubscriber(redisClient, botDirectory);
         if (agentBindingStore != null) {
             subscriber.setAgentBindingStore(agentBindingStore);
         }
