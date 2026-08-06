@@ -1,8 +1,12 @@
 # call_action 工具测试提示词（动态工厂版）
 
 > 自 P3 改造后，所有管理工具不再硬编码注册，而是录入 admin-api 的 action 表（MongoDB），
-> 通过统一的 `call_action(action_name, input)` 工具调用。当前系统预置 42 个 action，
-> 按功能域分为：用户管理、组织管理、角色权限、Bot LLM 配置、模型注册表、秘书日程/待办、定时任务、权限管理。
+> 通过统一的 `call_action(action_name, input)` 工具调用。当前系统预置 41 个 action，
+> 按功能域分为：用户管理、组织管理、角色权限、Agent 模型配置、模型注册表、秘书日程/待办、定时任务、权限管理。
+>
+> **架构变更提示**：表结构合并后，原 `bot_llm_config` 表已删除，模型字段并入 `agent_config`。
+> 相应地，旧 action `get_bot_llm_config` / `set_bot_llm_config` / `delete_bot_llm_config` 已删除，
+> 新增 `get_agent_model` / `update_agent_model`（共 3 个 → 2 个，总 action 数从 42 减为 41）。
 >
 > 本文档按**业务数据依赖链**排序：查现状 → 用户管理 → 组织管理 → 权限管理 → Bot 配置 → 模型池 → 秘书功能。
 > 逐条复制发给 bot 对话即可跑通。
@@ -271,7 +275,7 @@
 ```
 把我的权限复制给 AI张三
 ```
-> super_admin 的全部 action 批量写入 AI张三 的白名单。返回 {copied:42}。
+> super_admin 的全部 action 批量写入 AI张三 的白名单。返回 {copied:41}。
 
 ### 32. 验证复制生效
 
@@ -290,56 +294,56 @@
 
 ---
 
-## 七、Bot LLM 配置
+## 七、Agent 模型配置
 
-### 34. 查 Bot LLM 配置 【get_bot_llm_config】
+> 表结构合并后，模型字段（provider/model/endpoint/api_key/temperature）已并入 `agent_config`，
+> 通过下面的 action 操作。旧的 `get_bot_llm_config` / `set_bot_llm_config` / `delete_bot_llm_config` 已删除。
+
+### 34. 查 Agent 模型配置 【get_agent_model】
 
 ```
-帮我查一下 bot 1174440022 的 LLM 配置
+帮我查一下 bot 1174440022 的模型配置
 ```
+> 大模型管理员调用 `get_agent_model`，返回 provider/model/endpoint（api_key 脱敏）。
 
-### 35. 设置 Bot LLM 配置 【set_bot_llm_config】
+### 35. 更新 Agent 模型配置 【update_agent_model】
 
 ```
 帮我把 bot 1174440022 的模型改成 qwen-plus，provider 用 dashscope，api_key 用 sk-test123
 ```
+> 高危操作，会触发 HITL 确认卡片；更新只改 agent_config 的模型字段，不碰 persona_prompt。
 
-### 36. 删除 Bot LLM 配置 【delete_bot_llm_config】
-
-```
-帮我删除 bot 1174440022 的 LLM 配置
-```
-> 删除后该 bot 不再自动回复。
+> 注：原 `delete_bot_llm_config` 已删除——合并后不存在独立的"删除模型配置"操作，模型字段与 agent_config 同生命周期。
 
 ---
 
 ## 八、模型注册表
 
-### 37. 列出模型 【list_models】
+### 36. 列出模型 【list_models】
 
 ```
 系统里有哪些已注册的大模型？
 ```
 
-### 38. 查单个模型 【get_model】
+### 37. 查单个模型 【get_model】
 
 ```
 帮我查一下 qwen2.5-0.5b 的详情
 ```
 
-### 39. 创建模型 【create_model】
+### 38. 创建模型 【create_model】
 
 ```
 帮我注册一个新模型，model_id 叫 my-test-model，provider 用 dashscope，model_name 用 qwen-turbo，api_key 用 sk-test456
 ```
 
-### 40. 更新模型 【update_model】
+### 39. 更新模型 【update_model】
 
 ```
 把 my-test-model 的名字改成"测试千问"
 ```
 
-### 41. 删除模型 【delete_model】
+### 40. 删除模型 【delete_model】
 
 ```
 帮我删除 my-test-model
@@ -351,38 +355,38 @@
 
 > 这些 action 是 member 角色默认有的，所有用户可用。
 
-### 42. 创建日程 【create_schedule】
+### 41. 创建日程 【create_schedule】
 
 ```
 帮我创建一个明天下午3点的日程，标题是"项目评审"
 ```
 
-### 43. 列出日程 【list_schedules】
+### 42. 列出日程 【list_schedules】
 
 ```
 我有哪些日程？
 ```
 
-### 44. 创建待办 【create_todo】
+### 43. 创建待办 【create_todo】
 
 ```
 帮我建一个待办：整理评审材料
 ```
 
-### 45. 列出待办 【list_todos】
+### 44. 列出待办 【list_todos】
 
 ```
 我有哪些待办？
 ```
 
-### 46. 完成待办 【complete_todo】
+### 45. 完成待办 【complete_todo】
 
 ```
 帮我完成"整理评审材料"这个待办
 ```
 > LLM 需先查 list_todos 拿到 todo_id，再调 complete_todo。
 
-### 47. 创建定时任务 【create_scheduled_task】
+### 46. 创建定时任务 【create_scheduled_task】
 
 ```
 帮我设一个明天早上8点半的提醒，内容是"起床准备评审"
@@ -392,13 +396,13 @@
 
 ## 十、会话拉取（独立工具，不走 call_action）
 
-### 48. 查会话列表 【list_conversations】
+### 47. 查会话列表 【list_conversations】
 
 ```
 帮我看看我最近有哪些会话？有谁找过我？
 ```
 
-### 49. 读会话消息 【read_conversation】
+### 48. 读会话消息 【read_conversation】
 
 ```
 帮我看看张三跟我说了什么
@@ -492,9 +496,9 @@ curl "http://localhost:18081/api/action/batch?enabled_only=true" \
 
 ---
 
-## 附录 C：action 完整清单（42 个）
+## 附录 C：action 完整清单（41 个）
 
-### admin 域（28 个）
+### admin 域（27 个）
 
 | action_id | 描述 | 敏感度 |
 |---|---|---|
@@ -518,9 +522,8 @@ curl "http://localhost:18081/api/action/batch?enabled_only=true" \
 | add_org_members | 添加成员 | high |
 | update_member_role | 更新成员角色 | high |
 | remove_org_member | 移除成员 | high |
-| get_bot_llm_config | 查LLM配置 | middle |
-| set_bot_llm_config | 设LLM配置 | high |
-| delete_bot_llm_config | 删LLM配置 | high |
+| get_agent_model | 查Agent模型配置 | middle |
+| update_agent_model | 更新Agent模型配置 | high |
 | list_models | 列出模型 | low |
 | get_model | 查模型 | low |
 | create_model | 创建模型 | high |

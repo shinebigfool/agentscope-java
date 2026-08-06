@@ -34,7 +34,7 @@ import org.slf4j.LoggerFactory;
  * openim-bot-bridge/internal/botstore.MongoBotStore}.
  *
  * <p>Maintains a single map of {@code userId → BotInfo}. Super bots (level=2) take precedence over
- * normal bots (a level=2 user that also has a bot_llm_config record stays super). On refresh
+ * normal bots (a level=2 user that also has an agent_binding record stays super). On refresh
  * failure the old cache is retained (self-healing).
  */
 public class BotDirectory {
@@ -93,7 +93,7 @@ public class BotDirectory {
             }
             int superCount = newCache.size();
 
-            // 2) Normal bots (have bot_llm_config) — skip if already super.
+            // 2) Normal bots (have agent_binding) — skip if already super.
             List<BotInfo> normalBots = mongoStore.findNormalBots();
             // Look up nicknames from llmConfigStore is not possible (config table has no nickname);
             // normal bots get a null nickname (unused in reply path — botNickname comes from

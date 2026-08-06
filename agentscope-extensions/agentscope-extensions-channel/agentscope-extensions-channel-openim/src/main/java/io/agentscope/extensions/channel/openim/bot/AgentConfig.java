@@ -22,8 +22,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * An agent configuration (persona + model credentials), mirroring {@code agent_config} on admin-api.
  *
  * <p>2026-08-05 refactor: model credentials (provider/model/endpoint/api_key/temperature) from
- * the former {@code bot_llm_config} table have been merged into this record. The old {@code
- * llm_config_id} indirect reference and {@code system_prompt} field are removed — {@code
+ * the former separate model credentials table have been merged into this record. The old
+ * indirect reference and redundant system_prompt field are removed — {@code
  * persona_prompt} is the single persona field used in both modes:
  * <ul>
  *   <li>{@code use_gateway=false} (single-turn): {@code BotLlmClient.chat()} uses it as system msg.
@@ -42,7 +42,7 @@ public record AgentConfig(
         @JsonProperty("memory_scope") String memoryScope,
         @JsonProperty("enabled") Boolean enabled,
         @JsonProperty("use_gateway") Boolean useGateway,
-        // Model credentials (merged from bot_llm_config):
+        // Model credentials:
         @JsonProperty("provider") String provider,
         @JsonProperty("model") String model,
         @JsonProperty("endpoint") String endpoint,

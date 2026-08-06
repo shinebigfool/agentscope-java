@@ -205,7 +205,7 @@ public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
 | `assign_role` | `admin.role.assign` | admin | high |
 | `list_roles` | `admin.role.list` | admin | low |
 | ... | ... | admin | ... |
-| `set_bot_llm_config` | `admin.llm.set_config` | admin | high |
+| `update_agent_model` | `admin.llm.set_config`（即 `admin.agent_model.update`） | admin | high |
 | `create_model` | `admin.model.create` | admin | high |
 | ... | ... | ... | ... |
 
@@ -432,7 +432,7 @@ prompt 注入的 action 列表改为按 org 过滤（通过 ListUserPermissionsB
 | secretary.conversation.list | list_conversations | low（只读） |
 | secretary.conversation.read | read_conversation | middle（隐私） |
 
-### 收编进 call_action（27 个）
+### 收编进 call_action（26 个）
 
 | action_id | 原工具名 | system_code | sensitivity |
 |---|---|---|---|
@@ -455,9 +455,8 @@ prompt 注入的 action 列表改为按 org 过滤（通过 ListUserPermissionsB
 | admin.org.add_members | add_org_members | admin | high |
 | admin.org.update_member_role | update_member_role | admin | high |
 | admin.org.remove_member | remove_org_member | admin | high |
-| admin.llm.get_config | get_bot_llm_config | admin | middle |
-| admin.llm.set_config | set_bot_llm_config | admin | high |
-| admin.llm.delete_config | delete_bot_llm_config | admin | high |
+| admin.llm.get_config | get_agent_model | admin | middle |
+| admin.llm.set_config | update_agent_model | admin | high |
 | admin.model.list | list_models | admin | low |
 | admin.model.get | get_model | admin | low |
 | admin.model.create | create_model | admin | high |

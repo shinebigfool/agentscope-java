@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory;
  * changes here.
  *
  * <p>2026-08-05 refactor: model credentials are now read from {@link AgentConfig} (merged from the
- * former {@code bot_llm_config} table). The {@link #reply} method resolves the agent_config via
+ * former separate model config). The {@link #reply} method resolves the agent_config via
  * {@link AgentBindingStore} + {@link AgentConfigStore}; {@link #chat} accepts model credentials
  * directly (extracted from AgentConfig by the caller).
  *
@@ -62,7 +62,7 @@ public class BotLlmClient {
 
     /**
      * Calls the bot's configured LLM for a single-turn reply, using the agent_config's {@code
-     * system_prompt} (single-turn mode).
+     * persona_prompt} (single-turn mode).
      *
      * @param botUserId the normal bot's userId
      * @param question the user's text
@@ -84,7 +84,7 @@ public class BotLlmClient {
      * dispatchByConfig} to apply an agent_config persona on top of the config's own model credentials.
      *
      * @param creds the model credentials (provider/model/endpoint/apiKey) — extracted from AgentConfig
-     * @param systemPrompt the persona/system prompt; null/empty omits it
+     * @param systemPrompt the persona prompt; null/empty omits it
      * @param question the user's text
      * @return the LLM's reply text, or {@code null} if the call produced no text
      */

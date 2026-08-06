@@ -47,7 +47,7 @@ public class ConfigRefreshSubscriber {
 
     private final RedisClient redisClient;
     private final BotDirectory botDirectory;
-    // Optional — BotLlmClient model cache invalidation (replaces former BotLlmConfigStore.refresh).
+    // Optional — BotLlmClient model cache invalidation.
     private BotLlmClient botLlmClient;
     // Optional — only present when admin-api is configured (AgentBindingStore is conditional).
     private AgentBindingStore agentBindingStore;

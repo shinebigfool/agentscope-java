@@ -163,7 +163,7 @@ public class OpenImChannelAutoConfiguration {
 
     /**
      * Single-turn LLM client for normal bots (uses agent_config's model/endpoint/key).
-     * 2026-08-05 refactor: reads model credentials from AgentConfig (merged from bot_llm_config).
+     * 2026-08-05 refactor: reads model credentials from AgentConfig.
      * Binding/config stores are optional — when admin-api is not configured, the client has null
      * stores and reply() returns null (falls through to legacy dispatch).
      */
@@ -187,7 +187,7 @@ public class OpenImChannelAutoConfiguration {
     }
 
     /**
-     * Agent-config lookup (persona + llm_config reference) for {@code dispatchByConfig} (秘书子系统
+     * Agent-config lookup (persona + model credentials) for {@code dispatchByConfig} (秘书子系统
      * C2+A3). Only created when admin-api is configured; otherwise binding hits fall through to
      * legacy dispatch.
      */

@@ -61,7 +61,7 @@ public class OpenImChannelProperties {
 
     /**
      * Default sender nickname for reply messages when the bot's own nickname is unknown (e.g.
-     * normal bots whose nickname isn't in the bot_llm_config table). Super bots use their nickname
+     * normal bots whose nickname isn't in the agent_config table). Super bots use their nickname
      * from the user table; this is only a fallback.
      */
     private String defaultBotNickname = "AgentScope";
@@ -78,7 +78,7 @@ public class OpenImChannelProperties {
     /** Redis-backed durable inbox (Stream + idempotency keys). */
     private Redis redis = new Redis();
 
-    /** MongoDB connection for the bot directory (reads user + bot_llm_config collections). */
+    /** MongoDB connection for the bot directory (reads user + agent_binding collections). */
     private Mongo mongo = new Mongo();
 
     /** Default agent id bound to this channel (resolved by ChannelRouter). */
@@ -337,7 +337,7 @@ public class OpenImChannelProperties {
         }
     }
 
-    /** MongoDB connection for reading the bot directory (user + bot_llm_config collections). */
+    /** MongoDB connection for reading the bot directory (user + agent_binding collections). */
     public static class Mongo {
 
         /** Connection URI, e.g. {@code mongodb://openIM:openIM123@localhost:37017/openim_v3}. */

@@ -32,7 +32,7 @@ import org.slf4j.LoggerFactory;
  * single round-trip when the cache misses. The cache is invalidated by {@link #invalidateAll()},
  * which {@code ConfigRefreshSubscriber} calls when admin-api publishes a config-refresh notification
  * — so binding changes (create/enable/disable/delete) propagate in sub-second, same as
- * {@link BotDirectory}/{@code BotLlmConfigStore}.
+ * {@link BotDirectory}/{@code AgentConfigStore}.
  *
  * <p>A {@code null} AdminApiClient (admin-api not configured) disables resolution entirely; callers
  * should treat this store as optional and skip binding lookup when absent.

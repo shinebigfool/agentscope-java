@@ -60,7 +60,6 @@ public final class AdminApiFields {
 
     // ---- Bot LLM config (PUT /api/bot/:id/llm-config) ----
     public static final String MODEL = "model";
-    public static final String SYSTEM_PROMPT = "system_prompt";
     public static final String TEMPERATURE = "temperature";
     public static final String ENABLED = "enabled";
 

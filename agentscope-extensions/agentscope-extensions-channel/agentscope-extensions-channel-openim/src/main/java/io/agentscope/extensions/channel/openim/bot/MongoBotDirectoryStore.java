@@ -40,7 +40,7 @@ import org.slf4j.LoggerFactory;
  *   <li><b>Super bots</b>: {@code user} collection where {@code app_manger_level=2} (NOT 4 —
  *       OpenIM refuses tokens for level&gt;=3).
  *   <li><b>Normal bot ids</b>: {@code agent_binding} collection where {@code enabled != false}
- *       (2026-08-05 refactor: was bot_llm_config, now merged into agent_config).
+ *       (2026-08-05 refactor: reads agent_binding).
  * </ul>
  */
 public class MongoBotDirectoryStore {
@@ -83,7 +83,7 @@ public class MongoBotDirectoryStore {
 
     /**
      * Returns the bot_ids of all normal bots (agent_binding with enabled != false). 2026-08-05
-     * refactor: was bot_llm_config, now reads agent_binding (recv_id = bot userId).
+     * refactor: reads agent_binding (recv_id = bot userId).
      */
     public List<BotDirectory.BotInfo> findNormalBots() {
         MongoDatabase db = mongoClient.getDatabase(databaseName);

@@ -285,7 +285,7 @@ public class OpenImChannel implements Channel {
         } else {
             // Agent binding (秘书子系统 C1+A2 resolve, C2+A3 execute): resolve the (recvID, sendID)
             // composite key for single-chat tasks. On a hit, try to execute via the referenced
-            // agent_config (persona + model). If the binding/config/llm_config is missing or
+            // agent_config (persona + model). If the binding/config/model credentials is missing or
             // disabled, dispatchByConfig returns null and we fall through to the legacy
             // SUPER/NORMAL split — existing behavior is fully preserved (zero regression).
             text = null;
@@ -371,12 +371,12 @@ public class OpenImChannel implements Channel {
 
     /**
      * Agent-config path (秘书子系统 A3): executes a binding by resolving its {@link AgentConfig}
-     * (persona) and the referenced bot_llm_config (model credentials), then does a single-turn LLM
+     * (persona) and the config's model credentials, then does a single-turn LLM
      * reply. This is the minimum executable version — no memory, no tools, no delegation policy
      * (those land in later rounds: B1/C3/D).
      *
      * <p>Fall-through contract: returns {@code null} when the dispatch cannot be performed (config
-     * missing/disabled, referenced llm_config missing, or BotLlmClient absent). The caller then
+     * missing/disabled, model credentials missing, or BotLlmClient absent). The caller then
      * falls back to the legacy SUPER/NORMAL split, so a half-configured binding never breaks
      * dispatch.
      *
@@ -414,7 +414,7 @@ public class OpenImChannel implements Channel {
         }
 
         // Single-turn path: BotLlmClient.chat with persona as system prompt.
-        // Model credentials are now embedded in AgentConfig (merged from bot_llm_config).
+        // Model credentials are now embedded in AgentConfig.
         if (!ac.hasModelConfig()) {
             log.warn(
                     "agent config {} has no model credentials (provider/model missing);"
@@ -531,7 +531,7 @@ public class OpenImChannel implements Channel {
     /** Sends the reply text back to OpenIM, branching on session type. */
     private void deliverReply(OpenImTask task, String text) {
         // Resolve the bot's own nickname from the directory (super bots have it); fall back to the
-        // configured default for normal bots whose nickname isn't in bot_llm_config.
+        // configured default for normal bots whose nickname isn't in agent_config.
         String nickname = defaultBotNickname;
         if (botDirectory != null) {
             nickname =

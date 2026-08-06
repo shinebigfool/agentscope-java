@@ -22,7 +22,7 @@ package io.agentscope.extensions.channel.openim.constant;
  *   <li>{@link #SUPER} — user table {@code app_manger_level=2}; routed through the HarnessAgent
  *       (stateful, tool-capable). Note: level=2 (not 4) because OpenIM refuses to issue tokens
  *       for level&gt;=3.
- *   <li>{@link #NORMAL} — has a {@code bot_llm_config} record; single-turn LLM chat using the
+ *   <li>{@link #NORMAL} — has an {@code agent_binding} record; single-turn LLM chat using the
  *       bot's own model/endpoint/key (no memory, no tools).
  * </ul>
  */
