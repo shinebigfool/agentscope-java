@@ -22,7 +22,6 @@ import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.channel.common.BotLoopGuard;
 import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
-import io.agentscope.extensions.channel.openim.constant.AdminSystemPrompts;
 import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.directory.BotDirectory;
@@ -91,7 +90,7 @@ public class OpenImChannel implements Channel {
 
     /**
      * Builds the complete prompt prefix for any dispatch path: optional auto-reply hint + persona +
-     * universal loop-prevention rules. Used by super-bot ({@link #toInbound}), config-gateway
+     * universal loop-prevention rules. Used by super-bot ({@link #}), config-gateway
      * ({@link #dispatchByConfigViaGateway}).
      */
     private static String buildPromptPrefix(OpenImTask task, String persona) {
@@ -283,11 +282,10 @@ public class OpenImChannel implements Channel {
             // Special task: install offline model from file message
             text = dispatchModelInstall(task);
         } else {
-            // Agent binding (秘书子系统 C1+A2 resolve, C2+A3 execute): resolve the (recvID, sendID)
-            // composite key for single-chat tasks. On a hit, try to execute via the referenced
-            // agent_config (persona + model). If the binding/config/model credentials is missing or
-            // disabled, dispatchByConfig returns null and we fall through to the legacy
-            // SUPER/NORMAL split — existing behavior is fully preserved (zero regression).
+            // Unified dispatch: all bots (super-bots + normal bots + secretary) go through
+            // agent_binding → agent_config. The binding resolves (recvID, sendID) → config, and
+            // the config's use_gateway flag determines the path (gateway with tools/memory vs
+            // single-turn LlmClient). If no binding is found, fall back to single-turn reply.
             text = null;
             if (agentBindingStore != null && agentConfigStore != null && task.isSingleChat()) {
                 AgentBinding binding =
@@ -305,11 +303,9 @@ public class OpenImChannel implements Channel {
                 }
             }
             if (text == null) {
-                // No binding, no config, or config missing — legacy split.
-                if (task.isSuperBot()) {
-                    text = dispatchViaGateway(task);
-                } else {
-                    text = dispatchViaLlm(task);
+                // No binding or config missing — single-turn fallback via LlmClient.
+                if (llmClient != null) {
+                    text = llmClient.reply(task.getReceiveUserid(), task.getQuestion());
                 }
             }
         }
@@ -326,47 +322,6 @@ public class OpenImChannel implements Channel {
         }
         deliverReply(task, text);
         this.currentTask = null;
-    }
-
-    /** Super-bot path: route through the HarnessAgent (stateful, tool-capable). */
-    private String dispatchViaGateway(OpenImTask task) {
-        Gateway g = gateway;
-        if (g == null) {
-            throw new IllegalStateException("OpenImChannel '" + channelId + "' has no gateway");
-        }
-        InboundMessage inbound = toInbound(task);
-        RouteResult route = router.resolveRoute(config, inbound);
-        log.debug(
-                "dispatching super bot; task={} op={} peer={} agent={}",
-                task.getTaskId(),
-                task.getOperationId(),
-                inbound.peer().key(),
-                route.agentId());
-        Msg reply = g.run(route.context(), inbound.messages(), route.outboundAddress()).block();
-        if (reply == null) {
-            log.warn(
-                    "agent returned no reply; task={} op={}",
-                    task.getTaskId(),
-                    task.getOperationId());
-            return null;
-        }
-        return reply.getTextContent();
-    }
-
-    /** Normal-bot path: single-turn LLM call using the bot's own config (no memory, no tools). */
-    private String dispatchViaLlm(OpenImTask task) {
-        if (llmClient == null) {
-            log.error(
-                    "normal bot {} has no BotLlmClient configured; cannot reply",
-                    task.getReceiveUserid());
-            return null;
-        }
-        log.debug(
-                "dispatching normal bot; task={} op={} bot={}",
-                task.getTaskId(),
-                task.getOperationId(),
-                task.getReceiveUserid());
-        return llmClient.reply(task.getReceiveUserid(), task.getQuestion());
     }
 
     /**
@@ -441,7 +396,7 @@ public class OpenImChannel implements Channel {
      * Gateway path for agent-config dispatch (stateful, tool-capable). Used by configs with
      * {@code use_gateway=true} (e.g. the secretary). The persona from {@link AgentConfig} is
      * prepended to the user message (same pattern as super-bot admin prompts in {@link
-     * #toInbound}), and the session is isolated by the asker's userID (DM peer key).
+     * #}), and the session is isolated by the asker's userID (DM peer key).
      *
      * <p>The Gateway routes to the shared HarnessAgent which has the admin-tool Toolkit mounted.
      * Memory (conversation history) is persisted per-session by the agent runtime, keyed by the
@@ -566,34 +521,6 @@ public class OpenImChannel implements Channel {
                 task.isSingleChat()
                         ? "user:" + task.getSendUserid()
                         : "group:" + task.getGroupId());
-    }
-
-    /**
-     * Maps the task to an InboundMessage with the right peer kind for session isolation.
-     *
-     * <p>For super bots, the role-specific admin prompt is prepended to the user message (not as a
-     * separate SystemMessage, which AgentScope rejects in inputMessages — it must be set via
-     * PreCallEvent). The agent's built-in system prompt (from agentscope.json) is generic; this
-     * prepended text steers the LLM toward the right persona and tool subset.
-     */
-    private InboundMessage toInbound(OpenImTask task) {
-        List<Msg> messages;
-        if (task.isSuperBot()) {
-            String prompt = AdminSystemPrompts.forRole(task.getAdminRole());
-            String prefix = buildPromptPrefix(task, prompt);
-            String combined = prefix + "\n\n---\n\n用户消息：" + task.getQuestion();
-            messages = List.of(new UserMessage(combined));
-        } else {
-            messages = List.of(new UserMessage(task.getQuestion()));
-        }
-        if (task.isSingleChat()) {
-            // channelId includes botUserId so conversations with different super bots
-            // (e.g. app admin vs llm admin) are isolated into separate sessions.
-            return InboundMessage.dm(
-                    channelId + ":" + task.getReceiveUserid(), task.getSendUserid(), messages);
-        }
-        return InboundMessage.channel(
-                channelId, task.getGroupId(), task.getSendUserid(), null, messages);
     }
 
     /**
