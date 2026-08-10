@@ -387,9 +387,13 @@ public class OpenImChannel implements Channel {
                 ac.configId(),
                 ac.provider(),
                 ac.model());
-        // Single-turn path: use persona_prompt as the system message.
-        String systemPrompt = buildPromptPrefix(task, ac.personaPrompt());
-        return llmClient.chat(LlmClient.fromAgentConfig(ac), systemPrompt, task.getQuestion());
+        // Single-turn path: persona is injected via SystemPromptInjector middleware
+        // (onSystemPrompt).
+        // Here we just pass an empty system prompt — the middleware handles it for gateway path.
+        // For single-turn LlmClient, we still pass persona directly since it doesn't go through
+        // middleware.
+        return llmClient.chat(
+                LlmClient.fromAgentConfig(ac), ac.personaPrompt(), task.getQuestion());
     }
 
     /**
@@ -409,14 +413,9 @@ public class OpenImChannel implements Channel {
         if (g == null) {
             return null;
         }
-        // Build the prompt: auto-reply hint (if applicable) + persona + universal loop-prevention
-        // rules. All three are injected via buildPromptPrefix for consistency across paths.
-        String prefix = buildPromptPrefix(task, ac.personaPrompt());
-        // Inject the current user's ID so the LLM can use it when calling tools that require
-        // owner_user_id (schedule/todo) or user_id (list_conversations/read_conversation).
-        String userInfo = "\n\n---\n\n当前用户信息：用户ID=" + task.getSendUserid();
-        String combined = prefix + userInfo + "\n\n---\n\n用户消息：" + task.getQuestion();
-        List<Msg> messages = List.of(new UserMessage(combined));
+        // Persona + universal rules + user info are injected by SystemPromptInjector middleware
+        // via onSystemPrompt (not stored in context). The USER message only carries the raw text.
+        List<Msg> messages = List.of(new UserMessage(task.getQuestion()));
         // DM peer key includes both botUserID and askUserId, so that a user's conversations with
         // different bots (e.g. secretary vs legal-expert) are isolated into separate sessions.
         // Without this, channelId + askUserId would collide across bots.

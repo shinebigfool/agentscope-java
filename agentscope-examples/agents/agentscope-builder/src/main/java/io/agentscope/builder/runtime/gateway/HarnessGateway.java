@@ -320,7 +320,8 @@ public final class HarnessGateway implements Gateway {
                 RuntimeContext.builder()
                         .sessionId(sessionId)
                         .put("msgContext", ctx)
-                        .put("sessionKey", sessionKey);
+                        .put("sessionKey", sessionKey)
+                        .put("gateKey", gateKey);
         if (fsUserId != null && !fsUserId.isBlank()) {
             rtcBuilder.userId(fsUserId);
         }

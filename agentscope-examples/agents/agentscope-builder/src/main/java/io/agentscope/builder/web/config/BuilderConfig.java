@@ -31,7 +31,7 @@ import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.client.LlmClient;
 import io.agentscope.extensions.channel.openim.client.ModelInstallService;
 import io.agentscope.extensions.channel.openim.config.OpenImChannelProperties;
-import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
+import io.agentscope.extensions.channel.openim.middleware.SystemPromptInjector;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
 import io.agentscope.extensions.channel.openim.tool.AdminApiClient;
@@ -243,7 +243,7 @@ public class BuilderConfig {
             @Autowired(required = false) ModelInstallService modelInstallService,
             @Autowired(required = false) OpenImServerClient openImServerClient,
             @Autowired(required = false) CallActionTool callActionTool,
-            @Autowired(required = false) RbacActionMiddleware rbacActionMiddleware)
+            @Autowired(required = false) SystemPromptInjector systemPromptInjector)
             throws IOException {
         Path cwd = resolveCwd();
         ensureAgentscopeConfig();
@@ -287,8 +287,8 @@ public class BuilderConfig {
                 b -> {
                     b.middleware(new ToolNotificationMiddleware(toolEventBus));
                     // RBAC action injection: adds the user's allowed actions to the system prompt.
-                    if (rbacActionMiddleware != null) {
-                        b.middleware(rbacActionMiddleware);
+                    if (systemPromptInjector != null) {
+                        b.middleware(systemPromptInjector);
                     }
                     b.stateStore(stateStore);
                     // Memory operations (flush + consolidation) use a lightweight model to avoid
@@ -336,7 +336,7 @@ public class BuilderConfig {
                         }
                         // Register call_action tool (dynamic factory): single entry point for
                         // all external + admin actions. The LLM calls call_action(action_name,
-                        // input); RbacActionMiddleware injects the allowed action list into the
+                        // input); SystemPromptInjector injects persona + rules + action list into the
                         // prompt. Admin actions (system_code="admin") go through AdminApiClient
                         // (with token); external actions go through dedicated HTTP.
                         if (callActionTool != null) {

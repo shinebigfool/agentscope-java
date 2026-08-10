@@ -25,7 +25,7 @@ import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.directory.BotDirectory;
 import io.agentscope.extensions.channel.openim.directory.MongoBotDirectoryStore;
-import io.agentscope.extensions.channel.openim.middleware.RbacActionMiddleware;
+import io.agentscope.extensions.channel.openim.middleware.SystemPromptInjector;
 import io.agentscope.extensions.channel.openim.redis.ConfigRefreshSubscriber;
 import io.agentscope.extensions.channel.openim.redis.IdempotencyGuard;
 import io.agentscope.extensions.channel.openim.redis.RedisStreamInbox;
@@ -251,11 +251,15 @@ public class OpenImChannelAutoConfiguration {
      * Injects the user's allowed action list into the system prompt (first permission layer). Only
      * created when admin-api is configured; absent → no action list in prompt.
      */
+    /** Injects persona + universal rules + user info + action list into the system prompt. */
     @Bean
-    @ConditionalOnBean(ActionService.class)
-    public RbacActionMiddleware openimRbacActionMiddleware(ActionService actionService) {
-        log.info("rbac action middleware ready (onSystemPrompt injection)");
-        return new RbacActionMiddleware(actionService);
+    @ConditionalOnBean({ActionService.class, AgentBindingStore.class, AgentConfigStore.class})
+    public SystemPromptInjector openimSystemPromptInjector(
+            ActionService actionService,
+            AgentBindingStore bindingStore,
+            AgentConfigStore configStore) {
+        log.info("system prompt injector ready (persona + rules + actions)");
+        return new SystemPromptInjector(actionService, bindingStore, configStore);
     }
 
     /**
