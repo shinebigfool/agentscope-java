@@ -201,8 +201,8 @@ public class MiniBootstrap {
         if (sessionOpt.isEmpty()) {
             log.warn(
                     "No distributed AgentStateStore bean configured; using InMemoryAgentStateStore."
-                            + " Context will be lost on restart. Set builder.memory.redis.address for"
-                            + " persistence.");
+                        + " Context will be lost on restart. Set builder.memory.redis.address for"
+                        + " persistence.");
         }
 
         // RemoteFilesystemSpec requires a distributed AgentStateStore; when the effective store is
@@ -247,7 +247,8 @@ public class MiniBootstrap {
         if (adminApiClient != null) {
             Toolkit tk = new Toolkit();
 
-            // install_model: special flow (not an admin-api action), only when ollama is configured.
+            // install_model: special flow (not an admin-api action), only when ollama is
+            // configured.
             if (modelInstallService != null) {
                 tk.registerAgentTool(new InstallModelTool(modelInstallService, adminApiClient));
             }
@@ -255,8 +256,10 @@ public class MiniBootstrap {
             // as direct tools because they use OpenImServerClient (not admin-api) and are
             // high-frequency for the secretary.
             if (openImServerClient != null) {
-                tk.registerAgentTool(new ConversationPullTool(openImServerClient, true, adminApiClient));
-                tk.registerAgentTool(new ConversationPullTool(openImServerClient, false, adminApiClient));
+                tk.registerAgentTool(
+                        new ConversationPullTool(openImServerClient, true, adminApiClient));
+                tk.registerAgentTool(
+                        new ConversationPullTool(openImServerClient, false, adminApiClient));
                 // send_card: interactive cards (confirm/form/select).
                 tk.registerAgentTool(new SendCardTool(openImServerClient));
             }
@@ -294,7 +297,10 @@ public class MiniBootstrap {
      * starts the durable consumer.
      */
     @Bean
-    @ConditionalOnProperty(prefix = "builder.channel.openim", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(
+            prefix = "builder.channel.openim",
+            name = "enabled",
+            havingValue = "true")
     public OpenImChannelIntegrator openimChannelIntegrator(
             MiniGateway miniGateway,
             OpenImChannelProperties props,

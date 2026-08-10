@@ -19,14 +19,16 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.Gateway;
+import io.agentscope.harness.agent.gateway.LocalSessionTurnGate;
 import io.agentscope.harness.agent.gateway.MsgContext;
 import io.agentscope.harness.agent.gateway.SessionIdUtils;
 import io.agentscope.harness.agent.gateway.SessionTurnGate;
+import io.agentscope.harness.agent.gateway.TurnBusyException;
+import io.agentscope.harness.agent.gateway.TurnLease;
 import io.agentscope.harness.agent.gateway.channel.OutboundAddress;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -60,7 +62,7 @@ public final class MiniGateway implements Gateway {
 
     private static final Logger log = LoggerFactory.getLogger(MiniGateway.class);
 
-    private final SessionTurnGate sessionTurnGate = new SessionTurnGate();
+    private final SessionTurnGate sessionTurnGate = new LocalSessionTurnGate();
 
     private final AtomicReference<HarnessAgent> mainAgent = new AtomicReference<>();
 
@@ -86,11 +88,13 @@ public final class MiniGateway implements Gateway {
         HarnessAgent ha = mainAgent.get();
         if (ha == null) {
             return Mono.error(
-                    new IllegalStateException("MiniGateway.bindMainAgent must be called before run(...)"));
+                    new IllegalStateException(
+                            "MiniGateway.bindMainAgent must be called before run(...)"));
         }
 
         String sessionId =
-                sessionMap.computeIfAbsent(gateKey, k -> "gw-" + SessionIdUtils.deterministicHash(k));
+                sessionMap.computeIfAbsent(
+                        gateKey, k -> "gw-" + SessionIdUtils.deterministicHash(k));
 
         RuntimeContext.Builder rtcBuilder =
                 RuntimeContext.builder()
@@ -109,25 +113,31 @@ public final class MiniGateway implements Gateway {
     /**
      * Acquires {@code gateKey}'s turn lock for the duration of {@code turn}, releasing it on
      * completion or cancellation. Mirrors {@code HarnessGateway.withGatedTurn} so per-session
-     * serialization semantics are identical to the builder's gateway.
+     * serialization semantics are identical to the harness gateway.
      */
     private Mono<Msg> withGatedTurn(String gateKey, Supplier<Mono<Msg>> turn) {
-        AtomicBoolean acquired = new AtomicBoolean(false);
-        return Mono.defer(turn::get)
-                .doOnSubscribe(
-                        s -> {
+        AtomicReference<TurnLease> leaseRef = new AtomicReference<>();
+        return Mono.defer(
+                        () -> {
                             try {
-                                sessionTurnGate.acquire(gateKey);
-                                acquired.set(true);
+                                leaseRef.set(sessionTurnGate.acquire(gateKey));
+                            } catch (TurnBusyException e) {
+                                log.debug(
+                                        "Skipping turn for {}: gate busy ({})",
+                                        gateKey,
+                                        e.getMessage());
+                                return Mono.empty();
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
-                                throw new IllegalStateException(e);
+                                return Mono.error(new IllegalStateException(e));
                             }
+                            return turn.get();
                         })
                 .doFinally(
                         sig -> {
-                            if (acquired.get()) {
-                                sessionTurnGate.release(gateKey);
+                            TurnLease lease = leaseRef.get();
+                            if (lease != null) {
+                                lease.close();
                             }
                         })
                 .subscribeOn(Schedulers.boundedElastic());
