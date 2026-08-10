@@ -30,15 +30,39 @@
     <name>AgentScope Java - Extensions - Channel OpenIM</name>
     <description>OpenIM (open-im-server) channel adapter for AgentScope Harness Gateway.
         Receives OpenIM webhooks, persists to Redis Stream inbox, dispatches through the gateway,
-        and replies via the OpenIM admin send_msg API.</description>
+        and replies via the OpenIM admin send_msg API. Can be used either as a library (host app
+        wires the gateway via OpenImChannelIntegrator) or as a standalone Spring Boot application
+        (WebhookApp + MiniBootstrap).</description>
+
+    <!--
+        This module is dual-purpose: a library for host apps (e.g. agentscope-builder) AND a
+        standalone bootable application. The standalone path needs spring-boot-dependencies BOM
+        and the spring-boot-maven-plugin, neither of which is provided by the parent chain
+        (agentscope-extensions-channel -> agentscope-extensions -> agentscope-parent). So we
+        declare the spring-boot version locally and import the BOM here, mirroring how
+        agentscope-builder/pom.xml solves the same problem.
+    -->
+    <properties>
+        <spring.boot.version>4.0.4</spring.boot.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring.boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!-- Harness + gateway channel abstractions -->
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-harness</artifactId>
-            <scope>provided</scope>
-            <optional>true</optional>
         </dependency>
 
         <dependency>
@@ -47,68 +71,96 @@
             <version>${revision}</version>
         </dependency>
 
+        <!-- Model providers. Resolved via ModelRegistry SPI (agentscope-core); only the providers
+             whose jars are on the classpath are available at runtime. Bundled here so the
+             standalone WebhookApp can serve bots regardless of their configured provider. -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-dashscope</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-ollama</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-openai</artifactId>
+        </dependency>
+
+        <!-- JdbcStore (BaseStore backing for RemoteFilesystemSpec) -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-mysql</artifactId>
+        </dependency>
+
+        <!-- RedisAgentStateStore: persistent short-term context. Optional at runtime — only
+             active when builder.memory.redis.address is configured. -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-redis</artifactId>
+        </dependency>
+
+        <!-- Spring Boot WebFlux (reactive HTTP webhook controller + autoconfig) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+
+        <!--
+          Persistence store for the standalone path. The default DataSource comes from Spring
+          Boot autoconfiguration (HikariCP) against the configured spring.datasource.url; JdbcStore
+          creates its own schema via initializeSchema(true), and Hibernate manages no entities
+          (channel entities live in MongoDB). Kept aligned with agentscope-builder for consistency.
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Actuator (health, info) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
         <!-- JSON -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <scope>provided</scope>
-        </dependency>
-
-        <!-- Spring WebFlux (webhook controller) + boot autoconfig.
-             spring-context comes transitively via spring-webflux + spring-boot-autoconfigure. -->
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-webflux</artifactId>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-autoconfigure</artifactId>
-            <scope>provided</scope>
         </dependency>
 
         <!-- HTTP client for OpenIM API calls (token + send_msg) -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>okhttp</artifactId>
-            <scope>provided</scope>
         </dependency>
 
         <!-- Redis Stream inbox (durable task queue) -->
         <dependency>
             <groupId>io.lettuce</groupId>
             <artifactId>lettuce-core</artifactId>
-            <scope>provided</scope>
         </dependency>
 
-        <!-- MongoDB driver (read user table for super-bots + bot_llm_config for normal bots) -->
+        <!-- MongoDB driver (read user table for super-bots + agent_config for normal bots) -->
         <dependency>
             <groupId>org.mongodb</groupId>
             <artifactId>mongodb-driver-sync</artifactId>
-            <scope>provided</scope>
         </dependency>
-
-        <!--
-             Model providers are intentionally NOT declared here.
-             BotLlmClient resolves models via ModelRegistry SPI (agentscope-core),
-             which discovers providers (dashscope / openai / anthropic / gemini / ollama / ...)
-             from the classpath at runtime. Which providers are available is decided by the
-             final application (e.g. agentscope-builder/pom.xml), not by this channel module.
-             Adding a new provider = add its agentscope-extensions-model-xxx jar to the app,
-             no change needed here.
-        -->
 
         <!-- Reactor (gateway returns Mono/Flux) -->
         <dependency>
             <groupId>io.projectreactor</groupId>
             <artifactId>reactor-core</artifactId>
-            <scope>provided</scope>
         </dependency>
 
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
-            <scope>provided</scope>
         </dependency>
 
         <!-- Test -->
@@ -123,5 +175,29 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Spring Boot fat JAR for the standalone WebhookApp launch path.
+                 Library consumers (host apps that depend on this module as a jar) are unaffected:
+                 repackage only repackages the main artifact, and downstream modules compile against
+                 the regular classes. -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <version>${spring.boot.version}</version>
+                <configuration>
+                    <mainClass>io.agentscope.extensions.channel.openim.WebhookApp</mainClass>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 
 </project>
