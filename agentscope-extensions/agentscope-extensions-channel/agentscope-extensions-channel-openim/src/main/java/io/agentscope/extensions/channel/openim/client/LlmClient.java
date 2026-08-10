@@ -20,25 +20,21 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.SystemMessage;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
-import io.agentscope.core.model.CachePolicy;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
-import io.agentscope.core.model.ModelCreationContext;
-import io.agentscope.core.model.ModelRegistry;
 import io.agentscope.extensions.channel.openim.directory.AgentBindingStore;
 import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
 import io.agentscope.extensions.channel.openim.model.AgentBinding;
 import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Single-turn LLM client for normal bots. Resolves the model via the agentscope {@link ModelRegistry}
- * SPI, so any provider on the classpath (dashscope / openai / ollama / ...) is supported without code
+ * Single-turn LLM client for normal bots. Resolves the model via the shared {@link ModelResolver}
+ * (which in turn delegates to the agentscope {@link io.agentscope.core.model.ModelRegistry} SPI),
+ * so any provider on the classpath (dashscope / openai / ollama / ...) is supported without code
  * changes here.
  *
  * <p>2026-08-05 refactor: model credentials are now read from {@link AgentConfig} (merged from the
@@ -46,8 +42,9 @@ import org.slf4j.LoggerFactory;
  * {@link AgentBindingStore} + {@link AgentConfigStore}; {@link #chat} accepts model credentials
  * directly (extracted from AgentConfig by the caller).
  *
- * <p>Model instances are cached per <em>credential fingerprint</em> (provider + endpoint + model +
- * key) and invalidated when the {@link AgentConfigStore} version bumps.
+ * <p>2026-08-10 refactor: model caching/resolution logic extracted into {@link ModelResolver},
+ * shared with the gateway path ({@code MiniGateway}) so that both single-turn and gateway paths
+ * reuse the same cached {@code Model} instances for identical credentials.
  */
 public class LlmClient {
 
@@ -55,13 +52,22 @@ public class LlmClient {
 
     private final AgentBindingStore bindingStore;
     private final AgentConfigStore configStore;
-
-    /** Cache key → Model. Keyed by credential fingerprint (provider + endpoint + model + key). */
-    private final Map<String, Model> modelCache = new ConcurrentHashMap<>();
+    private final ModelResolver modelResolver;
 
     public LlmClient(AgentBindingStore bindingStore, AgentConfigStore configStore) {
+        this(bindingStore, configStore, new ModelResolver());
+    }
+
+    /** Package-private constructor for sharing an existing {@link ModelResolver} (e.g. with MiniGateway). */
+    LlmClient(AgentBindingStore bindingStore, AgentConfigStore configStore, ModelResolver modelResolver) {
         this.bindingStore = bindingStore;
         this.configStore = configStore;
+        this.modelResolver = modelResolver;
+    }
+
+    /** Returns the shared {@link ModelResolver} so callers (e.g. MiniBootstrap) can inject it elsewhere. */
+    public ModelResolver modelResolver() {
+        return modelResolver;
     }
 
     /**
@@ -93,7 +99,7 @@ public class LlmClient {
      * @return the LLM's reply text, or {@code null} if the call produced no text
      */
     public String chat(ModelCredentials creds, String systemPrompt, String question) {
-        Model model = getOrCreateModel(creds);
+        Model model = modelResolver.resolve(creds);
         List<Msg> messages = new ArrayList<>(2);
         if (systemPrompt != null && !systemPrompt.isEmpty()) {
             messages.add(new SystemMessage(systemPrompt));
@@ -123,76 +129,9 @@ public class LlmClient {
         return new ModelCredentials(ac.provider(), ac.model(), ac.endpoint(), ac.apiKey());
     }
 
-    private Model getOrCreateModel(ModelCredentials creds) {
-        String key = fingerprint(creds);
-        return modelCache.computeIfAbsent(key, k -> buildModel(creds));
-    }
-
     /** When the config-store cache is refreshed, drop all cached models. */
     public void invalidateCache() {
-        modelCache.clear();
-    }
-
-    private static Model buildModel(ModelCredentials creds) {
-        String provider = normalizeProvider(creds.provider());
-        String modelName = trimToNull(creds.model());
-        if (provider == null || modelName == null) {
-            throw new IllegalArgumentException(
-                    "agent config is missing provider or model; provider="
-                            + creds.provider()
-                            + " model="
-                            + modelName);
-        }
-        String modelId = provider + ":" + modelName;
-        ModelCreationContext ctx =
-                ModelCreationContext.builder()
-                        .apiKey(trimToNull(creds.apiKey()))
-                        .baseUrl(normalizeEndpoint(creds.endpoint(), provider))
-                        .stream(false)
-                        .cachePolicy(CachePolicy.ENABLED)
-                        .cacheId(modelId)
-                        .build();
-        return ModelRegistry.resolve(modelId, ctx);
-    }
-
-    private static String normalizeEndpoint(String endpoint, String provider) {
-        String ep = trimToNull(endpoint);
-        if (ep == null) {
-            return null;
-        }
-        if (ep.contains("compatible-mode") && !provider.equals("openai")) {
-            return null;
-        }
-        if ("ollama".equalsIgnoreCase(provider) && ep.endsWith("/v1")) {
-            return ep.substring(0, ep.length() - 3);
-        }
-        return ep;
-    }
-
-    private static String normalizeProvider(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.trim().toLowerCase();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static String fingerprint(ModelCredentials creds) {
-        return creds.provider()
-                + "|"
-                + creds.endpoint()
-                + "|"
-                + creds.model()
-                + "|"
-                + creds.apiKey();
+        modelResolver.invalidateCache();
     }
 
     private static String extractText(List<ContentBlock> content) {
@@ -204,10 +143,4 @@ public class LlmClient {
         }
         return sb.toString();
     }
-
-    /**
-     * Transport record for model credentials, extracted from AgentConfig. Decouples BotLlmClient's
-     * model-resolution logic from the full AgentConfig record.
-     */
-    public record ModelCredentials(String provider, String model, String endpoint, String apiKey) {}
 }

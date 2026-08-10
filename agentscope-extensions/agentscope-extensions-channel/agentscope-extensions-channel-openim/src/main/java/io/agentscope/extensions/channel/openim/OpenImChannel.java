@@ -30,13 +30,16 @@ import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import io.agentscope.extensions.channel.openim.webhook.OpenImServerClient;
 import io.agentscope.extensions.channel.openim.webhook.OpenImTask;
 import io.agentscope.harness.agent.gateway.Gateway;
+import io.agentscope.harness.agent.gateway.MsgContext;
 import io.agentscope.harness.agent.gateway.channel.Channel;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.ChannelRouter;
 import io.agentscope.harness.agent.gateway.channel.InboundMessage;
 import io.agentscope.harness.agent.gateway.channel.OutboundAddress;
 import io.agentscope.harness.agent.gateway.channel.RouteResult;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,50 +63,6 @@ import reactor.core.publisher.Mono;
 public class OpenImChannel implements Channel {
 
     private static final Logger log = LoggerFactory.getLogger(OpenImChannel.class);
-
-    /**
-     * Universal anti-loop rules injected into every agent dispatch path (super bot, config-gateway,
-     * config-llm). Ensures all agents follow the same reply discipline regardless of their persona
-     * config. Moved here from persona so it applies globally, not per-config.
-     */
-    private static final String LOOP_PREVENTION_RULES =
-            "\n\n---\n\n通用回复规则（所有AI助手必须遵守）：\n"
-                    + "- 只在被明确提问、被请求执行操作、或对方明确等待你的反馈时才回复。\n"
-                    + "- 以下情况不需要回复：确认/通知（收到、好的、已安排、已处理）；"
-                    + "客套/结束语（谢谢、辛苦了、不客气、再见）；"
-                    + "状态汇报（设备运行正常、任务已完成）；"
-                    + "广播/系统通知（XX已加入、纪要已生成）。\n"
-                    + "- 如果不确定是否需要回复，默认不回复（宁可漏回不可多回）。\n"
-                    + "- 不要在回复末尾反问\"还有什么可以帮你的？\"等引导性语句"
-                    + "（避免诱导对方再回复形成循环）。\n"
-                    + "- 当需要用户提供多个信息字段（如创建用户需要手机号+密码+昵称）时，"
-                    + "优先调用send_card发送form表单卡片让用户一次性填写，"
-                    + "不要让用户一条一条打字。需要确认时用confirm卡片，"
-                    + "需要选择时用select卡片。\n"
-                    + "- 发送卡片后，必须等待用户提交数据，绝不能自己编造数据直接执行操作。";
-
-    /** Hint injected when the inbound message is from another bot's auto-reply. */
-    private static final String AUTO_REPLY_HINT =
-            "⚠ 这条消息来自另一个AI助手的自动回复，而非用户的主动提问。"
-                    + "请判断是否需要回复：只有在对方明确提问或请求你执行操作时才回复。"
-                    + "确认、通知、感谢、状态汇报等不需要回复。如果不确定，默认不回复。\n\n---\n\n";
-
-    /**
-     * Builds the complete prompt prefix for any dispatch path: optional auto-reply hint + persona +
-     * universal loop-prevention rules. Used by super-bot ({@link #}), config-gateway
-     * ({@link #dispatchByConfigViaGateway}).
-     */
-    private static String buildPromptPrefix(OpenImTask task, String persona) {
-        StringBuilder sb = new StringBuilder();
-        if (task.isFromAutoReply()) {
-            sb.append(AUTO_REPLY_HINT);
-        }
-        if (persona != null && !persona.isEmpty()) {
-            sb.append(persona);
-        }
-        sb.append(LOOP_PREVENTION_RULES);
-        return sb.toString();
-    }
 
     private final String channelId;
     private final ChannelConfig config;
@@ -424,13 +383,31 @@ public class OpenImChannel implements Channel {
                         channelId + ":" + task.getReceiveUserid(), task.getSendUserid(), messages);
 
         RouteResult route = router.resolveRoute(config, inbound);
+        // Attach the agentConfigId to MsgContext.extra so MiniGateway can look up model credentials
+        // and override the agent's default model per-call. MsgContext.extra is Map<String,String>,
+        // so we carry only the configId (the full AgentConfig is resolved downstream by MiniGateway
+        // via AgentConfigStore, avoiding stale snapshots).
+        MsgContext ctx = route.context();
+        if (ac.configId() != null && !ac.configId().isBlank()) {
+            Map<String, String> extra = new HashMap<>(ctx.extra());
+            extra.put("agentConfigId", ac.configId());
+            ctx =
+                    new MsgContext(
+                            ctx.channel(),
+                            ctx.group(),
+                            ctx.room(),
+                            ctx.threadId(),
+                            ctx.threadTs(),
+                            extra,
+                            ctx.userId());
+        }
         log.info(
                 "dispatching by agent config (gateway); task={} op={} config={} peer={}",
                 task.getTaskId(),
                 task.getOperationId(),
                 ac.configId(),
                 inbound.peer().key());
-        Msg reply = g.run(route.context(), inbound.messages(), route.outboundAddress()).block();
+        Msg reply = g.run(ctx, inbound.messages(), route.outboundAddress()).block();
         if (reply == null) {
             log.warn(
                     "agent (gateway) returned no reply; task={} op={}",

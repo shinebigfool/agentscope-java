@@ -17,6 +17,11 @@ package io.agentscope.extensions.channel.openim.gateway;
 
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.model.Model;
+import io.agentscope.extensions.channel.openim.client.LlmClient;
+import io.agentscope.extensions.channel.openim.client.ModelResolver;
+import io.agentscope.extensions.channel.openim.directory.AgentConfigStore;
+import io.agentscope.extensions.channel.openim.model.AgentConfig;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.Gateway;
 import io.agentscope.harness.agent.gateway.LocalSessionTurnGate;
@@ -41,11 +46,15 @@ import reactor.core.scheduler.Schedulers;
  *
  * <p>This is a slimmed-down alternative to {@code HarnessGateway} (which additionally carries
  * subagent routing, wakeup dispatch, and a message bus — none of which the standalone webhook
- * service needs). It does exactly two things:
+ * service needs). It does exactly three things:
  *
  * <ol>
  *   <li>Routes every inbound turn by {@link MsgContext#canonicalKey()} to a stable session id, so
  *       each logical conversation keeps its own memory across turns.
+ *   <li>Resolves a per-call model override from the agent config (when {@code agentConfigId} is
+ *       present in {@link MsgContext#extra()} and an {@link AgentConfigStore} + {@link
+ *       ModelResolver} are wired), so different bots can use different models through the same
+ *       shared {@link HarnessAgent} — without building one agent per model.
  *   <li>Serializes concurrent turns per session via {@link SessionTurnGate}, so two webhook
  *       deliveries for the same peer never race the same {@link HarnessAgent} turn.
  * </ol>
@@ -62,6 +71,12 @@ public final class MiniGateway implements Gateway {
 
     private static final Logger log = LoggerFactory.getLogger(MiniGateway.class);
 
+    /** Key under which a per-call {@link Model} override is stashed in {@link RuntimeContext}. */
+    static final String MODEL_OVERRIDE_KEY = "modelOverride";
+
+    /** Key in {@link MsgContext#extra()} carrying the agent-config id (set by OpenImChannel). */
+    static final String AGENT_CONFIG_ID_KEY = "agentConfigId";
+
     private final SessionTurnGate sessionTurnGate = new LocalSessionTurnGate();
 
     private final AtomicReference<HarnessAgent> mainAgent = new AtomicReference<>();
@@ -69,10 +84,32 @@ public final class MiniGateway implements Gateway {
     /** canonicalKey -> stable session id (deterministic, so restart-safe against a distributed store). */
     private final ConcurrentHashMap<String, String> sessionMap = new ConcurrentHashMap<>();
 
+    /** Optional: resolves agent-config id -> AgentConfig for per-call model override. null = no override. */
+    private volatile AgentConfigStore agentConfigStore;
+
+    /** Optional: builds/caches Model instances from credentials. null = no override. */
+    private volatile ModelResolver modelResolver;
+
     @Override
     public void bindMainAgent(HarnessAgent agent) {
         Objects.requireNonNull(agent, "agent");
         mainAgent.set(agent);
+    }
+
+    /**
+     * Wires the {@link AgentConfigStore} used to resolve per-call model credentials. When null (or
+     * when {@link #setModelResolver} is null), the gateway falls back to the agent's default model.
+     */
+    public void setAgentConfigStore(AgentConfigStore agentConfigStore) {
+        this.agentConfigStore = agentConfigStore;
+    }
+
+    /**
+     * Wires the {@link ModelResolver} used to build/cache per-call model overrides. When null, the
+     * gateway falls back to the agent's default model.
+     */
+    public void setModelResolver(ModelResolver modelResolver) {
+        this.modelResolver = modelResolver;
     }
 
     @Override
@@ -105,9 +142,47 @@ public final class MiniGateway implements Gateway {
         if (ctx.userId() != null && !ctx.userId().isBlank()) {
             rtcBuilder.userId(ctx.userId());
         }
+
+        // Per-call model override: when the upstream (OpenImChannel.dispatchByConfigViaGateway)
+        // attached an agentConfigId, resolve the config and build/cache a Model from its credentials.
+        // This lets different bots use different models through the same shared HarnessAgent.
+        Model override = resolveModelOverride(ctx);
+        if (override != null) {
+            rtcBuilder.put(MODEL_OVERRIDE_KEY, override);
+        }
+
         RuntimeContext runtimeContext = rtcBuilder.build();
 
         return withGatedTurn(gateKey, () -> ha.call(messages, runtimeContext));
+    }
+
+    private Model resolveModelOverride(MsgContext ctx) {
+        if (agentConfigStore == null || modelResolver == null) {
+            return null;
+        }
+        String configId = ctx.extra().get(AGENT_CONFIG_ID_KEY);
+        if (configId == null || configId.isBlank()) {
+            return null;
+        }
+        AgentConfig ac = agentConfigStore.getConfig(configId);
+        if (ac == null || !ac.hasModelConfig()) {
+            return null;
+        }
+        try {
+            Model resolved = modelResolver.resolve(LlmClient.fromAgentConfig(ac));
+            log.info(
+                    "model override for configId={}: provider={} model={}",
+                    configId,
+                    ac.provider(),
+                    ac.model());
+            return resolved;
+        } catch (Exception e) {
+            log.warn(
+                    "failed to resolve model override for configId={}: {}; using default model",
+                    configId,
+                    e.getMessage());
+            return null;
+        }
     }
 
     /**

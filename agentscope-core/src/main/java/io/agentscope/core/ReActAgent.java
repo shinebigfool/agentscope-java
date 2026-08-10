@@ -2484,7 +2484,7 @@ public class ReActAgent extends AgentBase implements AutoCloseable {
                             rc,
                             MiddlewareBase::onModelCall,
                             modelCallCore)
-                    .apply(new ModelCallInput(messages, tools, options, modelForCall()))
+                    .apply(new ModelCallInput(messages, tools, options, modelForCall(rc)))
                     .doOnNext(
                             event -> {
                                 if (event instanceof TextBlockDeltaEvent textDelta) {
@@ -3458,7 +3458,7 @@ public class ReActAgent extends AgentBase implements AutoCloseable {
             List<Msg> messageList = prepareSummaryMessages();
             GenerateOptions generateOptions = buildGenerateOptions();
             ReasoningContext context = new ReasoningContext(getName());
-            Model summaryModel = modelForCall();
+            Model summaryModel = modelForCall(rc);
             publishEvent(new ExceedMaxItersEvent("", maxIters, maxIters));
 
             return hookDispatcher
@@ -3886,6 +3886,26 @@ public class ReActAgent extends AgentBase implements AutoCloseable {
         }
 
         return baseOptions != null ? baseOptions : GenerateOptions.builder().build();
+    }
+
+    /**
+     * Returns the model for this call, honoring a per-call override stashed in the {@link
+     * RuntimeContext} (if any). When the context carries a model under {@code "modelOverride"},
+     * that model is used as-is, bypassing the fallback wrapper. When the context is null or has no
+     * override, falls through to {@link #modelForCall()} (the agent's configured model + fallback).
+     *
+     * <p>This enables per-bot model isolation in gateway paths: the gateway resolves the agent
+     * config's credentials, builds a cached {@code Model}, and places it in the context so that
+     * different bots can use different providers/models through a single shared agent.
+     */
+    private Model modelForCall(RuntimeContext rc) {
+        if (rc != null) {
+            Model override = rc.get("modelOverride");
+            if (override != null) {
+                return override;
+            }
+        }
+        return modelForCall();
     }
 
     private Model modelForCall() {

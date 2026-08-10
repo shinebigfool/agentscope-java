@@ -189,7 +189,9 @@ public class MiniBootstrap {
             @Autowired(required = false) CallActionTool callActionTool,
             @Autowired(required = false) OpenImServerClient openImServerClient,
             @Autowired(required = false) ModelInstallService modelInstallService,
-            @Autowired(required = false) AdminApiClient adminApiClient) {
+            @Autowired(required = false) AdminApiClient adminApiClient,
+            @Autowired(required = false) AgentConfigStore agentConfigStore,
+            @Autowired(required = false) LlmClient llmClient) {
         Model model =
                 modelOpt.orElseThrow(
                         () ->
@@ -279,6 +281,14 @@ public class MiniBootstrap {
 
         MiniGateway gateway = new MiniGateway();
         gateway.bindMainAgent(agent);
+        // Wire per-call model override: when an agentConfigId is present in the MsgContext (set by
+        // OpenImChannel for use_gateway bots), MiniGateway resolves the config's model credentials
+        // and stashes a cached Model in RuntimeContext, overriding the agent's default model.
+        // Shares the same ModelResolver as LlmClient so single-turn and gateway paths reuse one cache.
+        gateway.setAgentConfigStore(agentConfigStore);
+        if (llmClient != null) {
+            gateway.setModelResolver(llmClient.modelResolver());
+        }
         log.info("MiniGateway initialized with HarnessAgent agentId=default");
         return gateway;
     }
