@@ -54,6 +54,9 @@ docs/_build
 openspec
 AGENTS.md
 CLAUDE.md
+.omc/
+.qoder/
+.cursor/
 
 ##Log
 logs/
@@ -87,6 +90,17 @@ logs/
 ## harness db
 **/*.db
 
+.dev-stack/
+
+# aistio local build artifacts
+agentscope-service/aistio/bin/
+agentscope-service/aistio/aistiod
+agentscope-service/aistio/aistiod.exe
+agentscope-service/aistio/*.test
+agentscope-service/aistio/cover.out
+agentscope-service/aistio/coverage.*
+agentscope-service/aistio/.idea/
+agentscope-service/.dev-stack/
 ## oh-my-claudecode
 .omc/
 .agents/skills/
