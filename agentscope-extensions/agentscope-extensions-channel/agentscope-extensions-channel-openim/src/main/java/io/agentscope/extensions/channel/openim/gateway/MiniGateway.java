@@ -169,7 +169,11 @@ public final class MiniGateway implements Gateway {
             return null;
         }
         try {
-            Model resolved = modelResolver.resolve(LlmClient.fromAgentConfig(ac));
+            // stream=true: gateway path (HarnessAgent) consumes the model via model.stream() and
+            // requires streaming — thinking-capable models (e.g. qwen3) also mandate streaming
+            // when enable_thinking is on. The single-turn path (LlmClient) uses stream=false
+            // separately (see ModelResolver.resolve(creds)).
+            Model resolved = modelResolver.resolve(LlmClient.fromAgentConfig(ac), true);
             log.info(
                     "model override for configId={}: provider={} model={}",
                     configId,

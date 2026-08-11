@@ -40,14 +40,40 @@ public final class ModelResolver {
     private final Map<String, Model> cache = new ConcurrentHashMap<>();
 
     /**
-     * Returns a cached or newly created {@link Model} for the given credentials.
+     * Returns a cached or newly created {@link Model} for the given credentials, using
+     * non-streaming HTTP (suitable for single-turn {@code model.stream().blockLast()} paths where
+     * some providers return an empty terminal marker under streaming mode).
      *
      * @param creds the model credentials (provider/model/endpoint/apiKey)
      * @return a resolved Model instance (never null; throws if provider/model is blank)
      */
     public Model resolve(ModelCredentials creds) {
-        String key = fingerprint(creds);
-        return cache.computeIfAbsent(key, k -> buildModel(creds));
+        return resolve(creds, false);
+    }
+
+    /**
+     * Returns a cached or newly created {@link Model} for the given credentials with the specified
+     * streaming mode.
+     *
+     * <p>The {@code stream} flag is part of the cache key, so the same credentials can have two
+     * cached instances — one streaming, one non-streaming. This matters because:
+     * <ul>
+     *   <li>Single-turn path ({@link LlmClient#chat}) uses {@code stream=false}: collects the reply
+     *       via {@code model.stream().blockLast()}. Some providers (e.g. Ollama) return an empty
+     *       terminal marker under streaming mode, so non-streaming is required (see PR #2415).
+     *   <li>Gateway path ({@code MiniGateway} → {@code HarnessAgent}) uses {@code stream=true}:
+     *       {@code ReActAgent} calls {@code model.stream(messages, tools, options)} and consumes
+     *       the Flux incrementally. Thinking-capable models (e.g. qwen3) also require streaming
+     *       when {@code enable_thinking} is on.
+     * </ul>
+     *
+     * @param creds the model credentials (provider/model/endpoint/apiKey)
+     * @param stream whether the model should use streaming HTTP requests
+     * @return a resolved Model instance (never null; throws if provider/model is blank)
+     */
+    public Model resolve(ModelCredentials creds, boolean stream) {
+        String key = fingerprint(creds) + "|stream=" + stream;
+        return cache.computeIfAbsent(key, k -> buildModel(creds, stream));
     }
 
     /** Drops all cached models. Called when agent configs are refreshed. */
@@ -59,7 +85,7 @@ public final class ModelResolver {
     //  Internal — ported verbatim from the former LlmClient private methods
     // ------------------------------------------------------------------
 
-    private static Model buildModel(ModelCredentials creds) {
+    private static Model buildModel(ModelCredentials creds, boolean stream) {
         String provider = normalizeProvider(creds.provider());
         String modelName = trimToNull(creds.model());
         if (provider == null || modelName == null) {
@@ -74,9 +100,9 @@ public final class ModelResolver {
                 ModelCreationContext.builder()
                         .apiKey(trimToNull(creds.apiKey()))
                         .baseUrl(normalizeEndpoint(creds.endpoint(), provider))
-                        .stream(false)
+                        .stream(stream)
                         .cachePolicy(CachePolicy.ENABLED)
-                        .cacheId(modelId)
+                        .cacheId(modelId + (stream ? ":stream" : ":nostream"))
                         .build();
         return ModelRegistry.resolve(modelId, ctx);
     }
